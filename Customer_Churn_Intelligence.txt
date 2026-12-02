@@ -1,0 +1,2237 @@
+--- Page 1 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 1
+Customer Churn Intelligence for a Telecom
+Operator:Two-Stage Customer Segmentation and
+Survival Analysis with an Interactive Decision
+Dashboard
+Udit Dewangan, B.Tech Student, AI/ML
+Department of Computer Science and Engineering (AI/ML), Lovely Professional University , Phagwara , India
+Email: uditd565@gmail.com
+Abstract—Customer churn is one of the most expensive prob- SUBSCRIPTION businesses such as telecommunication
+lems of subscription businesses, yet a list of “customers likely operators earn most of their profit from customers who
+to leave” is only useful when the scores can be trusted, the
+stay for years. Acquiring a new customer is widely reported
+timing of departure is known, and customers can be grouped
+to cost several times more than retaining an existing one
+into segments that a retention team can act on. This paper
+presents a complete, reproducible churn study on the public [1], and the cost of losing a customer is not only the lost
+IBM Telco Customer Churn dataset (7,043 customers, 1,869 monthlyfeebutalsothelostfuturerevenueandtheacquisition
+churners, 26.5%) that integrates three complementary analyses: spending needed to replace them. Customer churn—the event
+(i) supervised learning—a class-weighted XGBoost classifier at
+of a customer ending the relationship—is therefore a central
+a 0.50 decision threshold whose raw scores are converted to
+performance indicator, and predicting it early enough for the
+calibratedprobabilitieswithisotonicregression;(ii)unsupervised
+learning—K-Means,Wardhierarchicalclustering,DBSCANand operator to react has been an active research topic for two
+HDBSCAN,combinedintoatwo-stagesegmentationwithexplicit decades [2]–[4].
+stability and “how real are these segments” checks; and (iii)
+survival analysis—Kaplan–Meier curves and a Cox proportional
+A. Motivation
+hazards model for time to churn. On a held-out 20% test set
+XGBoost reaches a churn recall of 0.791, an ROC AUC of Most published churn studies stop after training one classi-
+0.854 and an average precision of 0.672; isotonic calibration fier and reporting accuracy or the area under the ROC curve
+lowers the expected calibration error from 0.126 to 0.026 and
+(AUC). In an operating retention team, however, four further
+the Brier score from 0.158 to 0.134. Four baselines, a 36-
+questions decide whether a model changes any decision:
+configuration grid,a 100-configuration random searchover nine
+hyperparameters and five engineered features are evaluated and 1) Can the score be read as a probability? A manager
+show that the problem is close to saturated: all competitive who sees “0.70” will interpret it as a 70% chance of
+models lie within 0.013 AUC of each other and tuning gains at
+leaving. Class-weighted classifiers rank customers well
+most0.003CVAUC.Atwo-stagesegmentationisolates1,889new
+but do not output calibrated probabilities [5], [6].
+fiber month-to-month customers who churn at 56.7% and hold
+57.4% of all churners, while tuned DBSCAN and HDBSCAN 2) When will the customer leave? A customer who will
+both show that the only truly separated structure in the data probably leave next month needs a different response
+is internet versus no internet; the remaining segments form a than one who will leave in two years. Classification
+tenure–contractgradient.TheCoxmodelreachesaconcordance
+discards this timing information and ignores customers
+index of 0.854 on held-out customers, locates the peak hazard
+who have not left yet.
+in the first three months (3.0% per month) and agrees with
+observedretentionat6–12months,butviolatestheproportional- 3) Which groups of customers should be treated dif-
+hazards assumption for 11 of 28 covariates, which we report as ferently?Retentionbudgetsarespentongroups(offers,
+a limitation. Combining the three views shows that new fiber campaigns, call scripts), not on individual probabilities.
+month-to-month customers carry 48% of the $64.8 thousand
+4) Whereisthemoney?Ahigh-riskcustomerpaying$20
+monthly revenue at risk among active customers, although they
+per month and a medium-risk customer paying $95 per
+are only 16% of them. A negative result is also reported: churn
+reasons could not be predicted better than chance. The whole month contribute very different expected losses.
+systemisdeliveredasasix-pageinteractiveStreamlitdashboard. Each of these questions is normally answered by a dif-
+ferent technique—supervised learning, survival analysis and
+Index Terms—Customer churn, XGBoost, probability cali- clustering—and these techniques are rarely evaluated together
+bration, customer segmentation, K-Means, HDBSCAN, survival onthesamedatawiththesamedisciplineagainstleakageand
+analysis, Cox proportional hazards, explainable machine learn-
+over-optimism.
+ing, decision support
+B. Problem statement
+I. INTRODUCTION
+Given a snapshot of a telecom customer base with account,
+service and billing attributes and a churn indicator, the goal is
+
+--- Page 2 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 2
+tobuildapipelinethat(a)predictswhoislikelytochurnwitha trees for predicting churn [3], and Verbeke et al. compared
+trustworthyprobability,(b)characterizeswhenchurnhappens, a broad set of algorithms on telecom data and argued that
+(c) partitions customers into stable, interpretable segments, evaluation should consider profit rather than only accuracy
+and (d) combines the three views into an actionable, revenue- [4]. Gradient-boosted trees such as XGBoost [7] are strong
+awareranking,while(e)reportinghonestlywhichpartsofthe default models for tabular data and are used by most recent
+analysis work and which do not. churnwork,includingpipelinesforbig-dataplatforms[8].Our
+results agree with this picture: XGBoost is the best model by
+cross-validated AUC, but only marginally better than logistic
+C. Objectives and contributions
+regression and a random forest (Section VI-A).
+The objectives and the corresponding contributions of this
+work are:
+1) A leakage-checked supervised pipeline with a fixed B. Class imbalance and decision thresholds
+headline decision threshold of 0.50 (and F - and cost-
+1 Churn is a minority class (here 26.5%). Common remedies
+optimized thresholds reported for all models), evalu-
+are resampling such as SMOTE [9], cost-sensitive learning,
+atedagainstthreebaselines(logisticregression,decision
+and threshold moving [10]. We use cost-sensitive learning
+tree, random forest), a 36-configuration grid, a 100-
+(positive-class weight equal to the negative-to-positive ratio)
+configuration random search and five engineered fea-
+andreportprecision–recallbehavioracrossthresholds,because
+tures;scoresarecalibratedwithisotonicregressionfitted
+precision–recallcurvesaremoreinformativethanROCcurves
+on training out-of-fold predictions only.
+onimbalanceddata[11],[12].Acost-basedviewofthresholds
+2) A segmentation study that compares K-Means, Ward
+follows the logic of decision curve analysis [13].
+linkage, DBSCAN and HDBSCAN, measures stability
+with seed and bootstrap resampling, and proposes a
+two-stage segmentation that separates risk better than
+C. Probability calibration
+single-stage K-Means. A “how real are these segments”
+A classifier is calibrated if among all customers receiving
+analysis based on density clustering and per-segment
+probability p, a fraction p actually churn. Boosted trees and
+silhouettes prevents over-interpreting the result.
+class-weighted models are typically miscalibrated [5]. Platt
+3) A survival analysis (Kaplan–Meier, Nelson–Aalen, Cox
+scaling and isotonic regression are the standard post-hoc cor-
+proportional hazards) that quantifies retention by con-
+rections [14], [15]; the latter is non-parametric and monotone
+tract, internet type and segment, locates the highest-
+andisbasedontheclassicalpool-adjacent-violatorssolutionof
+hazard period, and validates predicted against observed
+order-restricted regression [16]. Calibration is rarely reported
+retention.
+in churn papers, although revenue-at-risk calculations require
+4) An integration of the three views into segment-level
+probabilities rather than rankings.
+revenueatrisk,andaninteractivedashboardthatexposes
+all analyses to non-technical users.
+5) Honest negative results: no gain from tuning or fea-
+D. Explainability
+ture engineering, saturation across model families,
+non-predictability of churn reasons, and a violated Permutation importance [17] measures how much a metric
+proportional-hazards assumption. drops when one field is shuffled. TreeSHAP [18] computes
+exact Shapley-value contributions of each feature to an indi-
+vidualtree-ensembleprediction,buildingontheunifiedSHAP
+D. Organization
+framework [19]. We use both: permutation importance for the
+Section II reviews related work. Section III summarizes
+global ranking on test data, and TreeSHAP for per-customer
+the theoretical background of every method used. Section IV
+reasons in the dashboard.
+describes the dataset and exploratory analysis. Section V
+detailsthemethodologyandsystemdesign.SectionVIreports
+results for the supervised, unsupervised and survival analyses E. Customer segmentation
+and their integration. Section VII describes the dashboard.
+Segmentation by clustering supports marketing decisions,
+Section VIII discusses implications, ethics and threats to
+with K-Means [20], [21] being the most common method,
+validity,andSectionIXconcludes.Appendiceslistthefeature
+hierarchical clustering with Ward linkage [22] a frequent
+dictionary, full Cox model, algorithms and a reproducibility
+alternative, and density-based methods [23]–[25] used to test
+checklist.
+whether natural groups exist. Cluster validity is assessed with
+internal indices [26]–[28] and with stability under resampling
+II. RELATEDWORK
+[29];agreementbetweenpartitionsismeasuredbytheadjusted
+A. Churn prediction in telecommunications
+Rand index [30] and normalized mutual information [31].
+Early churn studies used logistic regression and decision A frequent weakness of applied segmentation studies is to
+trees because of their interpretability [2]. Ensemble methods present clusters as natural customer types without testing
+later became standard: Lemmens and Croux showed that whetherthedatacontainanyclusterstructure;weaddressthis
+bagging and boosting of classification trees outperform single explicitly.
+
+--- Page 3 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 3
+F. Survival analysis for customer lifetime B. Evaluation metrics for imbalanced classification
+Survivalanalysismodelsthetimeuntilaneventandhandles With true positives TP, false positives FP, false negatives
+right-censored observations, i.e. customers who have not left FN and true negatives TN at a threshold τ (a customer is
+at the end of the observation window. The Kaplan–Meier flagged when pˆ i ≥τ):
+estimator [32] and the Cox proportional hazards model [33]
+TP TP
+are the standard tools; Van den Poel and Larivie`re applied Precision= , Recall= , (4)
+TP +FP TP +FN
+proportional hazards models to attrition in financial services
+2·Precision·Recall TP +TN
+[34]. The proportional-hazards assumption can be tested with F 1 = Precision+Recall , Accuracy= n .
+Schoenfeld residuals [35], [36], and ranking quality is mea-
+(5)
+sured by the concordance index [37].
+The ROC AUC equals the probability that a randomly chosen
+churner receives a higher score than a randomly chosen non-
+G. Gap addressed by this work churner, AUC = Pr(pˆ > pˆ | y = 1,y = 0); it depends
+i j i j
+only on the ranking. The average precision (AP) summarizes
+Prior work typically treats classification, segmentation and
+∑︁
+the precision–recall curve as (R −R )P and has a
+survival analysis separately, rarely reports calibration, rarely k k k−1 k
+baseline equal to the churn prevalence, which makes it more
+tests whether clusters are real, and seldom reports negative
+sensitive than AUC to the minority class [11], [12]. The
+results. This paper evaluates all three analyses on one dataset
+Brier score is the mean squared error of the probabilities,
+under one leakage-control and validation discipline, connects
+BS= 1 ∑︁ (pˆ −y )2, and combines ranking and calibration.
+them through a revenue-at-risk calculation, and exposes them n i i i
+Cumulative gain at fraction q is the share of all churners that
+in a single decision dashboard.
+are found among the top q scored customers, and lift is the
+churn rate in a score decile divided by the overall churn rate.
+III. THEORETICALBACKGROUND For a retention campaign with value V for each retained
+customer, success probability s and contact cost c, a simple
+This section summarizes the concepts and formulas behind
+net benefit at threshold τ is
+everymethodinthepipeline,sothattheexperimentalsections
+can refer to them. Notation: x i ∈ Rd is the encoded feature NB(τ)=sV ·TP(τ)−c (︁ TP(τ)+FP(τ) )︁ . (6)
+vector of customer i, y ∈ {0,1} the churn indicator, n the
+i
+number of customers, and pˆ a predicted score. This follows the spirit of decision curve analysis [13] and is
+i
+used only to illustrate threshold choice.
+A. Gradient-boosted trees and XGBoost
+C. Probability calibration and isotonic regression
+A boosted tree ensemble predicts with an additive model
+zˆ =
+∑︁K
+f (x ), where each f is a regression tree with
+A probabilistic classifier is calibrated if Pr(y = 1 | pˆ =
+i k=1 k i k p) = p for all p. Calibration is assessed with a reliability
+T leaves and leaf weights w. For binary classification the
+diagramandwiththeexpectedcalibrationerroroverB equal-
+score is passed through the logistic function, pˆ = σ(zˆ) =
+i i
+sized bins,
+1/(1+e−zˆi). XGBoost [7] minimizes a regularized objective
+B
+∑︂ n ∑︂ K
+ECE= ∑︂n
+n
+b ⃓ ⃓p
+b
+−y
+b
+⃓ ⃓, (7)
+L= ω ℓ(y ,zˆ)+ Ω(f ), Ω(f)=γT + 1λ∥w∥2, b=1
+i i i k 2
+i=1 k=1 where p and y are the mean prediction and observed churn
+(1) b b
+rate in bin b (B =10 here) [6]. Isotonic regression fits a non-
+where ℓ is the logistic loss and ω is a per-sample weight.
+i decreasing step function g to the pairs (s ,y ) of raw score
+Setting ω = scale_pos_weight for churners and 1 i i
+i and outcome,
+otherwise implements cost-sensitive learning for the minority
+class. At iteration t the loss is expanded to second order with ∑︂ n (︁ )︁2
+min y −g(s ) , (8)
+gradients g and Hessians h ; for a tree structure the optimal i i
+i i g non-decreasing
+weight of leaf j and the gain of splitting a node into left (L) i=1
+and right (R) children are which is solved exactly by the pool-adjacent-violators algo-
+rithm [15], [16]. To avoid optimistic calibration, g must be
+w∗ =− G j , G = ∑︂ g , H = ∑︂ h , (2) fitted on scores that the model did not produce for its own
+j H +λ j i j i
+j training rows; we therefore use out-of-fold predictions from
+i∈Ij i∈Ij
+1[︂ G2 G2 (G +G )2 ]︂ cross-validation on the training set.
+Gain= L + R − L R −γ. (3)
+2 H +λ H +λ H +H +λ
+L R L R
+D. Explainability
+Shallow trees (here depth 3), a small learning rate (0.05), row
+and column subsampling (0.8) and a minimum child weight Permutation importance. For a field j, the values of that
+limit variance and overfitting on a dataset of only a few field are randomly permuted in the test set and the drop in
+thousand rows. AUC is recorded; a large drop means the model relies on
+
+--- Page 4 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 4
+the field. Shapley values. The contribution of feature j to averages,overclusters,theworstratioofwithin-clusterscatter
+a prediction is to between-centroid distance (lower is better) [27], and the
+Calinski–Harabasz index is the ratio of between- to within-
+∑︂ |S|!(|F|−|S|−1)![︁ ]︁
+ϕ j = |F|! f(S∪{j})−f(S) , (9) cluster dispersion scaled by degrees of freedom (higher is
+S⊆F\{j} better) [28]. Two partitions are compared with the adjusted
+Rand index
+and the prediction decomposes additively as f(x) = ϕ +
+0
+∑︁
+j ϕ j . For tree ensembles these values can be computed ex- ARI=
+∑︁
+ij
+(︁n
+2 ij
+)︁
+−
+[︁∑︁
+i
+(︁a
+2 i
+)︁∑︁
+j
+(︁b
+2 j
+)︁]︁
+/
+(︁n
+2
+)︁
+,
+actly in polynomial time (TreeSHAP) [18]; XGBoost exposes 1[︁∑︁ (︁ai )︁
++
+∑︁ (︁bj )︁]︁
+−
+[︁∑︁ (︁ai )︁∑︁ (︁bj )︁]︁
+/
+(︁n)︁
+themaspred_contribs.Contributionsofone-hotcolumns 2 i 2 j 2 i 2 j 2 2
+(12)
+belonging to the same customer field are summed to give one
+where n is the contingency table of the two partitions; ARI
+ij
+effect per field.
+is 1 for identical partitions and about 0 for random ones [30].
+Normalized mutual information (NMI) measures how much
+E. Clustering knowing the segment reduces uncertainty about churn [31].
+K-Means. Given k clusters with centroids µ ,...,µ , K-
+StabilityismeasuredastheARIbetweenareferenceclustering
+1 k
+andre-clusteringswithdifferentrandomseedsoronbootstrap
+Means minimizes the within-cluster sum of squares (inertia)
+resamples [29].
+k
+∑︂ ∑︂
+J = ∥x −µ ∥2, (10)
+i c
+G. Decision trees as risk rules
+c=1i∈Cc
+by alternating assignment and centroid updates (Lloyd’s algo- ACARTdecisiontreerecursivelychoosesthesplitthatmost
+rithm [20]). It assumes roughly spherical clusters of similar reducestheGiniimpurityG=1− ∑︁ p2 [38].Restrictingthe
+c c
+size and is sensitive to initialization, so multiple starts (here depth (here 3) and the minimum leaf size (here 200) yields
+10) are used. at most eight leaves, each describable as a plain-language
+Ward linkage. Agglomerative clustering starts with every rule. Because the tree is trained with the churn labels it is
+point in its own cluster and repeatedly merges the pair (A,B) a supervised risk grouping, not a customer segmentation, and
+whose union increases the within-cluster variance least, its churn rates must be reported on held-out data.
+|A||B|
+∆(A,B)= ∥µ −µ ∥2, (11)
+|A|+|B| A B H. Survival analysis
+which yields a dendrogram that can be cut at any level [22]. Let T be the time to churn and C the time of censoring.
+DBSCAN and HDBSCAN. DBSCAN [23] defines a core Foreachcustomerweobservet =min(T ,C )andtheevent
+i i i
+point as a point with at least m neighbors within distance indicator δ = ⊮(T ≤ C ); active customers have δ = 0
+i i i i
+ε; clusters are connected sets of core points and their neigh- (right-censored). Four functions describe the distribution of
+bors, and the remaining points are noise. HDBSCAN [24], T:
+[25] removes the need for a single ε: it builds a hierar-
+S(t)=Pr(T >t) (survival, retention), (13)
+chy over the mutual reachability distance d (a,b) =
+mreach
+max{core (a),core (b),d(a,b)} and extracts the clusters h(t)= lim 1 Pr(t≤T <t+∆|T ≥t) (hazard), (14)
+m m ∆→0∆
+thatpersistlongestacrossdensitylevels,subjecttoaminimum ∫︂ t
+cluster size. HDBSCAN is useful as a test for the existence H(t)= h(u)du=−lnS(t) (cumulative hazard).
+of natural groups: if it returns only a few clusters regardless 0
+(15)
+of the minimum size, the data do not contain many density-
+separated groups. The Kaplan–Meier estimator is the non-parametric product-
+High-dimensional categorical data. One-hot encoding limit estimate
+turns the 16 categorical fields into 43 binary columns; dis- Sˆ(t)= ∏︂ (︂ 1− d i )︂ , (16)
+tances in such spaces concentrate and are dominated by n i
+t(i)≤t
+categories that are repeated across columns (for example “No
+where d is the number of churn events at time t and n
+internetservice”appearsinsixadd-oncolumnsandinInternet i (i) i
+the number of customers still at risk [32]; the Nelson–Aalen
+Service). This motivates a reduction to principal components
+estimator Hˆ(t) = ∑︁ d /n estimates the cumulative
+before density clustering and a careful reading of silhouettes. t(i)≤t i i
+hazard directly. The Cox proportional hazards model [33]
+relates covariates to the hazard,
+F. Cluster validity and stability
+For point i let a i be its mean distance to other points h(t|x)=h 0 (t)exp(β⊤x), (17)
+in its own cluster and b the smallest mean distance to
+i with an unspecified baseline hazard h (t). The coefficients
+the points of any other cluster. The silhouette is s = 0
+i maximize the (here L2-penalized) partial likelihood
+(b − a )/max(a ,b ) ∈ [−1,1]; values above 0.5 indicate
+i i i i
+clear structure, values near 0.25 weak structure and values ℓ(β)= ∑︂ [︂ β⊤x −ln ∑︂ exp(β⊤x ) ]︂ − κ∥β∥2, (18)
+i j 2
+near 0 overlapping clusters [26]. The Davies–Bouldin index
+i:δi=1 j:tj≥ti
+
+--- Page 5 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 5
+TABLEI TABLEII
+CONCEPTMAP:QUESTIONS,METHODSANDEVALUATION OVERVIEWOFTHEPREDICTORGROUPS
+Question Method Judgedby Group Fields Count
+Who may XGBoost (class- ROC AUC, AP, re- Demographics Gender, Senior Citizen, Partner, Depen- 4
+churn? weighted),baselines call/precisionat0.50 dents
+Is the score a Isotonic calibration on Brier,ECE,reliability Phone/Internet Phone Service, Multiple Lines, Internet 3
+probability? out-of-foldscores diagram Service
+Why this cus- Permutation TestAUCdrop,mean Add-on Online Security, Online Backup, Device 6
+tomer? importance,TreeSHAP |ϕ| services Protection, Tech Support, Streaming TV,
+Whichgroups? K-Means, Ward, Silhouette, DB, CH, StreamingMovies
+DBSCAN,HDBSCAN, ARI,NMI Account Contract, Paperless Billing, Payment 3
+two-stage Method
+Aregroupsreal? Density check, per- Clustercount, silhou- Numeric Tenure Months, Monthly Charges, Total 3
+segment silhouette, ette,ARI Charges
+bootstrap
+Excluded ChurnLabel,ChurnReason,ChurnScore, –
+When will they Kaplan–Meier,Cox Concordance,calibra-
+CLTV(leakage);ID,location(identifiers)
+leave? tionbyriskgroup
+Where is the Probability × monthly Revenue at risk by
+money? charge segment
+TABLEIII
+NUMERICFEATURESBYOUTCOME
+and exp(β ) is the hazard ratio of covariate k: a value of Mean Median
+k
+0.5 means that customers with that attribute leave at half the Field Stayed Churned Stayed Churned
+instantaneous rate, at every moment, relative to the reference Tenure(months) 37.6 18.0 38.0 10.0
+Monthlycharges($) 61.3 74.4 64.4 79.7
+group. The model assumes that hazard ratios are constant
+Totalcharges($) 2,549.9 1,531.8 1,679.5 703.6
+overtime;thisproportional-hazardsassumptionistestedwith
+scaled Schoenfeld residuals [35], [36]. Ranking quality is
+measured by Harrell’s concordance index, the fraction of
+the dataset) and CLTV (a lifetime-value estimate). Using any
+comparable customer pairs in which the customer with the
+of them as a predictor would inflate performance without any
+higherpredictedriskchurnsearlier[37];0.5israndomand1.0
+practical value, because they are not known for a customer
+is perfect. Predicted survival for a customer with covariates x
+who has not yet left. The code therefore asserts at import
+is Sˆ(t|x)=Sˆ 0 (t)exp(βˆ⊤x), which also gives the conditional time that none of them (or the target) is in the predictor list,
+probability of staying m more months after tenure t 0 as and the segmentation and survival modules use the same list.
+Sˆ(t 0 +m|x)/Sˆ(t 0 |x). Cleaning. Eleven customers have a blank Total
+Charges; all have zero tenure and are set to 0. Any other
+I. From methods to questions blank would be left to the median imputer inside the model
+pipeline, so that imputation statistics are learned on training
+TableIsummarizeshoweachquestionfromtheIntroduction
+rows only. Numeric fields are standardized; categorical fields
+maps to a method and to the metric used to judge it.
+areone-hotencodedinto43binarycolumns;unseencategories
+at prediction time are ignored.
+IV. DATASETANDEXPLORATORYANALYSIS
+A structural caveat. Total Charges is almost exactly
+A. Data source and structure Tenure Months×Monthly Charges(Pearsoncorrela-
+We use the IBM Telco Customer Churn sample dataset tion0.9996).Thisisharmlessfortheclassifierbutwouldleak
+[41],whichdescribes7,043customersofafictionalCalifornia the duration into a survival model, so the survival analysis
+telecom provider at one point in time. Each row contains excludes it.
+customer demographics, the services subscribed to, account Splitting. A stratified 80/20 split with seed 42 gives 5,634
+and billing information, and the churn outcome. After the training and 1,409 test customers (374 test churners). All
+removal of identifiers, location fields and leakage columns thresholds, class weights and calibration maps are learned on
+(below), 19 predictors remain: 16 categorical and 3 numeric training data; all headline results are measured on the test set.
+(Table II; the full dictionary is in Appendix A). The target
+Churn Value is 1 for the 1,869 customers (26.5%) who
+C. Exploratory data analysis
+left within the last month of the observation window and 0
+Classbalanceandtenure.Fig.1showsthatchurnersarea
+for the 5,174 who stayed. The imbalance ratio is therefore
+minorityof26.5%,andthatchurndependsstronglyontenure:
+2.77 non-churners per churner.
+56.2%ofcustomerswithatmostthreemonthsoftenurechurn,
+against 35.9% for 7–12 months, 21.6% for 25–36 months and
+B. Leakage control and preprocessing
+6.6% for61–72 months. Churnershavea median tenureof 10
+Leakage. The workbook contains four columns that are months versus 38 months for stayers (means 18.0 and 37.6;
+produced after or together with the outcome: Churn Label Table III). The strong negative relationship between tenure
+(a text copy of the target), Churn Reason (only recorded and churn is the empirical basis for the survival analysis in
+for churners), Churn Score (a model output supplied with Section VI-C.
+
+--- Page 6 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 6
+6000
+5000
+4000
+3000
+2000
+1000
+0
+Stayed Churned
+sremotsuC
+(a) Class balance
+5,174 (73.5%) 50
+40
+30
+1,869 (26.5%) 20
+10
+0
+0-3 4-6 7-1213-2425-3637-4849-6061-72
+)%(
+etar
+nruhC
+(b) Churn rate by tenure band (months)
+56
+45
+36
+29
+22
+19
+14
+7
+Fig.1. Classbalance(a)andchurnratebytenureband(b).Churnfallsmonotonicallyfrom56.2%inthefirstthreemonthsto6.6%afterfiveyears.
+Contract Internet Service Payment Method
+Month-m 42.7 Fiber optic 41.9 E-check 45.3
+Mailed chk 19.1
+One year 11.3 DSL 19.0
+Bank transfer 16.7
+Two year 2.8 No 7.4 Credit card 15.2
+0 20 40 0 20 40 0 20 40
+Churn rate (%) Churn rate (%) Churn rate (%)
+Dependents Senior Citizen Paperless Billing
+No 32.6 Yes 41.7 Yes 33.6
+Yes 6.5 No 23.6 No 16.3
+0 10 20 30 40 0 20 40 0 10 20 30 40
+Churn rate (%) Churn rate (%) Churn rate (%)
+Fig.2. Churnratebysixcategoricalfields(dashedline:overall26.5%;redbarsareaboveaverage).Month-to-monthcontracts(42.7%),fiberoptic(41.9%),
+electronic-checkpayment(45.3%),customerswithoutdependents(32.6%),seniorcitizens(41.7%)andpaperlessbilling(33.6%)allchurnabovetheaverage.
+Categorical fields. Fig. 2 reveals large differences. Con- ing foreshadows the model-based importances in Section VI-
+tract is the strongest single field: 42.7% of month-to-month A, where Contract, Tenure and Dependents dominate; Depen-
+customers churn compared with 11.3% on one-year and 2.8% dents ranks lower in this univariate view (0.25) than in the
+on two-year contracts. Fiber-optic customers churn at 41.9% model.
+versus 19.0% for DSL and 7.4% for customers without inter- Add-on services. Among customers with internet service,
+net. Customers paying by electronic check churn at 45.3%, churn declines steadily with the number of add-on services
+about three times the rate of customers on automatic bank (Fig. 6a): 52.2% for customers with none, 35.8% with two,
+transfer (16.7%) or credit card (15.2%). Having dependents is 22.3% with four and 5.3% with all six. The effect is concen-
+associated with a churn rate of 6.5% versus 32.6% without. trated in protective services: Online Security (14.6% churn
+Gender has no visible effect (association 0.009), and phone with the service versus 41.8% without) and Tech Support
+service and multiple lines are only weakly related to churn. (15.2% versus 41.6%), followed by Online Backup (21.5%
+Numeric fields. Fig. 3 shows that the tenure distribution versus 39.9%) and Device Protection (22.5% versus 39.1%).
+of churners is heavily concentrated near zero whereas stayers Streaming services show almost no difference (30.1% versus
+arespreadoveralltenures,withalargegroupatlongtenures. 33.5% for Streaming TV). This is consistent with the inter-
+Churners pay more each month (median $79.7 versus $64.4), pretation that services which solve problems bind customers,
+whichreflectsthehighshareoffibercustomersamongchurn- while entertainment add-ons do not; it is an association, not
+ers (fiber optic averages $91.5 per month, DSL $58.1, and proof of a causal effect.
+customers without internet $21.1; Fig. 4). Interaction of contract and internet type. Fig. 7 shows
+Association ranking. Fig. 5 ranks all fields by univariate that contract and internet type compound: fiber month-to-
+association with churn. The top four are Contract (0.41), month customers churn at 54.6% and DSL month-to-month
+Tenure(0.35),OnlineSecurity(0.35)andTechSupport(0.34); at 32.2%, while two-year customers churn at 7.2% (fiber)
+Internet Service (0.32) and Payment Method (0.30) follow. and 1.9% (DSL). Even customers without internet churn at
+Gender (0.009), Phone Service (0.012) and Multiple Lines 18.9% on month-to-month contracts. This interaction is what
+(0.040) are nearly independent of churn. This univariate rank- the supervised risk tree and the two-stage segmentation later
+
+--- Page 7 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 7
+0.14
+0.12
+0.10
+0.08
+0.06
+0.04
+0.02
+0.00
+0 20 40 60
+Tenure (months)
+ytisneD
+Stayed 0.06
+Churned
+0.05
+0.04
+0.03
+0.02
+0.01
+0.00
+25 50 75 100
+Monthly charges ($)
+ytisneD
+0.0012
+0.0010
+0.0008
+0.0006
+0.0004
+0.0002
+0.0000
+0 2000 4000 6000 8000
+Total charges ($)
+ytisneD
+Fig. 3. Distributions of tenure, monthly charges and total charges for stayers and churners. Churners are concentrated at short tenure and higher monthly
+charges;totalchargesarelowforchurnersmainlybecausetenureisshort.
+120
+100
+80
+60
+40
+20
+0 10 20 30 40 50 60 70
+Tenure (months)
+)$(
+segrahc
+ylhtnoM
+(a) Tenure vs monthly charges by contract
+120
+Month-to-month
+One year Two year 100
+80
+60
+40
+20
+No internet DSL Fiber
+)$(
+segrahc
+ylhtnoM
+(b) Charges by internet service
+Fig. 4. (a) Tenure versus monthly charges, coloured by contract type: month-to-month customers dominate short tenures. (b) Monthly charges by internet
+servicetype.
+tomers without dependents or protective services. (2) Con-
+Univariate association
+tract, tenure and protective add-ons carry most of the signal.
+(3) Gender and phone-related fields carry almost none. (4)
+Contract
+Monthly charges are confounded with internet type, and total
+Tenure Months
+charges with tenure.
+Online Security
+Tech Support
+Internet Service
+V. METHODOLOGYANDSYSTEMDESIGN
+Payment Method
+Online Backup A. Overall pipeline
+Device Protection
+The system has three analysis modules that share one
+Dependents
+Streaming Movies cleaned dataset and one leakage-controlled feature list, and
+Streaming TV a presentation layer (Fig. 8). The modules are deliberately
+Total Charges independentsothateachcanbeevaluated,testedandreplaced
+Monthly Charges onitsown:thesupervisedmodule(models.py),thecluster-
+Paperless Billing ingmodule(clustering.py,risk_segments.py)and
+Senior Citizen the survival module (survival.py); data.py loads and
+Partner
+validates the workbook and ui.py holds the shared styling
+Multiple Lines
+of the dashboard.
+Phone Service
+Gender
+B. Experimental protocol
+0.0 0.1 0.2 0.3 0.4
+Association with churn (Cramér's V / |r|) Allrandomoperationsuseseed42.The80/20splitisstrati-
+fiedonchurn.Withinthetrainingset,five-foldstratifiedcross-
+Fig. 5. Univariate association of each field with churn (Crame´r’s V for validation is used to estimate generalization, to produce out-
+categorical, absolute point-biserial correlation for numeric fields). Contract of-fold scores for calibration, and to compare model variants;
+(0.41), tenure (0.35), Online Security (0.35) and Tech Support (0.34) rank
+thepositive-classweightisrecomputedfromthetraininglabels
+highest.
+of every fold so that no fold sees the label distribution of its
+validationpart.Thetestsetisusedonlyoncepermodelforthe
+rediscover. numbers reported in Section VI. Hyperparameter and feature
+Summary of EDA findings. (1) Churn is concentrated experimentsarejudgedbycross-validatedAUConthetraining
+amongnew,month-to-month,fiber-optic,electronic-checkcus- set, so that the test set is not used for model selection.
+
+--- Page 8 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 8
+50
+40
+30
+20
+10
+0
+0 1 2 3 4 5 6 Number of add-on services (internet customers)
+)%(
+etar
+nruhC
+(a) Churn vs add-on services
+40
+30
+20
+10
+0
+Security Tech Support Backu D p ev. Protectio S n trm TV Strm Movies
+)%(
+etar
+nruhC
+(b) Per-service effect (internet customers)
+Has service
+Does not
+Fig. 6. (a)Churn rate by the number of add-onservices among customers with internet: 52.2% withnone, 5.3% with all six. (b) Churnrate of customers
+withandwithouteachservice:protectiveservices(OnlineSecurity,TechSupport)showthelargestgaps,streamingservicesalmostnone.
+dom search over nine hyperparameters (maximum depth 2–6,
+Churn rate: contract × internet
+learning rate 0.01–0.2 log-uniform, 100–800 trees, minimum
+child weight 1–10, row subsample 0.5–1, column subsample
+32.2% 54.6% 18.9%
+Month-to-month n=1,223 n=2,128 n=524 0.4–1, γ 0–5, L1 weight 0.001–10 and L2 weight 0.1–20 log-
+uniform). Selection is by cross-validated AUC only.
+Calibration. Out-of-fold raw scores on the training set
+9.3% 19.3% 2.5%
+One year and the training labels are used to fit an isotonic regression,
+n=570 n=539 n=364
+which is then applied to the raw scores of test customers. In
+addition every customer receives an out-of-fold raw score and
+Two year 1.9% 7.2% 0.8% calibrated probability from a separate five-fold scheme (seed
+n=628 n=429 n=638
+43), so that no customer is scored by a model that saw that
+customer; these scores feed the dashboard and the revenue-at-
+DSL Fiber optic No
+risk calculation.
+Explanations.Permutationimportance(10repeats,testset,
+Fig.7. Churnratebycontracttypeandinternetservice.Fibermonth-to-month
+AUC) and TreeSHAP contributions aggregated per customer
+customerschurnat54.6%;two-yearcustomerswithoutinternetat0.8%.
+field.
+C. Supervised module
+D. Unsupervised module
+Preprocessing. Numeric fields: median imputation, stan-
+dardization.Categoricalfields:most-frequentimputation,one- Feature matrix. The same preprocessing as for the classi-
+hotencodingwithunseencategoriesignored.Thepreprocessor fier(43one-hotcolumnsand3standardizednumericcolumns,
+is part of every model pipeline, so it is refit inside each cross- 46intotal),withoutthetarget.Churnisusedonlyafterwards,
+validation fold. to profile clusters.
+Model. XGBoost with 300 trees, learning rate 0.05, max- Single-stageclustering.K-Means(10initializations),Ward
+imum depth 3, minimum child weight 2, row and column agglomerative clustering with cluster identifiers aligned to
+subsampling 0.8, and scale_pos_weight equal to the K-Means by optimal one-to-one matching, and DBSCAN.
+negative-to-positive ratio of the training labels (2.77 on the DBSCANisfirstrunatthenotebook’suntunedsetting(ε=2,
+training split); the evaluation metric is AUC. The headline m=10)andthentuned(below).k ischosenbyscanningk =
+decision rule is fixed at pˆ≥ 0.50 on the raw score, because 2,...,8 and inspecting silhouette, Davies–Bouldin, Calinski–
+it is simple to communicate, identical for all models and, as Harabasz and inertia. Davies–Bouldin and Calinski–Harabasz
+Section VI-A shows, lies on the plateau of the F curve. To are computed on all rows (Calinski–Harabasz depends on
+1
+check how much a tuned cut-off could add, the threshold sample size and is never computed on a subsample). The
+of every model is also chosen with two explicit rules using overall silhouette is estimated on a fixed random sample of
+training out-of-fold scores only: maximum F , and maximum 2,000 rows to keep the dashboard responsive; we verified
+1
+net benefit under the illustrative cost model of Section VI-A that this equals the all-row value to three decimals (0.251
+(value $500, save rate 30%, contact cost $20); the test set is for K-Means k = 3 on all customers, 0.158 for the internet
+used once to report the result. customers). Per-segment silhouettes and the tuned-DBSCAN
+Baselines. Logistic regression (C = 1, balanced class silhouettes in Section VI-B are computed on all rows or on
+weights), a decision tree (depth 5, minimum leaf 20, balanced the stated sample.
+weights) and a random forest (300 trees, minimum leaf 5, DBSCAN tuning. A k-distance plot (distance of every
+balanced weights), all with the same preprocessing and split. customer to its m-th nearest neighbour, m ∈ {5,10,20,50})
+Hyperparameter search. Two searches use the same five locates the “knee” that suggests ε; a grid of ε ∈
+folds of the training set: a 36-configuration grid (depth, {1.0,1.5,...,5.0} and m ∈ {5,10,20,50} (36 runs) then
+learning rate, number of trees) and a 100-configuration ran- records the number of clusters, the share of noise and the
+
+--- Page 9 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 9
+Supervised
+XGBoost(0.50)
++isotoniccalibration
+Validation Unsupervised Integration
+Telcoworkbook Stratified80/20split
+leakageassertion two-stageK-Means segment×probability
+7,043customers +5-foldCVontrain
+cleaning +validitychecks ×revenue
+Survival
+Kaplan–Meier+Cox
+Streamlitdashboard
+6pages
+Fig. 8. End-to-end pipeline. Three independent analyses share one validated dataset; their outputs are integrated into segment-level revenue at risk and
+presentedinonedashboard.
+silhouette of the non-noise points (estimated on a sample of Validation. The Cox model is fitted on the 80% training
+3,000 points). split and evaluated on the 20% test split with (a) Harrell’s
+Two-stage segmentation (proposed). Because exploratory concordance index, (b) the AUC for churn within 12 months
+work showed that “no internet service” is the one strongly among test customers whose 12-month outcome is known
+separated group, customers without internet are set aside as (tenure ≥ 12 or churned earlier), and (c) predicted versus
+their own segment and K-Means with k = 3 is fitted on Kaplan–Meierobservedchurnbymonth12infiveriskgroups.
+the 5,517 internet customers (Algorithm 2 in Appendix B). Afinalmodelonallcustomersprovideshazardratiosandper-
+Segment identifiers are ranked by churn rate so that segment segment predicted curves. The proportional-hazards assump-
+S1 is always the highest-risk one. tion is tested with scaled Schoenfeld residuals.
+Structure tests. (i) HDBSCAN on a 10-component PCA
+projection of the feature matrix with minimum cluster sizes
+F. Integration and revenue at risk
+100, 200 and 400; (ii) silhouette per segment; (iii) stability:
+For each active customer i the expected monthly revenue at
+adjusted Rand index between a reference K-Means solution
+risk is
+and10re-fitswithdifferentseedsand10bootstrapresamples;
+(iv) comparison with a four-rule scheme (no internet; month- RaR i =pˆc i al×MonthlyCharges i , (19)
+to-monthwithtenure≤12;month-to-monthwithtenure>12;
+where pˆcal is the out-of-fold calibrated churn probability.
+committed) that uses no clustering at all. i
+AggregatingRaR ,theflaggedshareandthemeanprobability
+i
+Choosing k inside the internet group. Because silhouette
+by segment combines the three analyses: segmentation says
+falls monotonically with k on a gradient, k = 2,...,5 are
+who they are, the classifier says how likely and the survival
+comparedonthe5,517internetcustomersbyDavies–Bouldin,
+model says when.
+silhouette, the normalized mutual information (NMI) between
+segments and churn, the churn of the riskiest segment and the
+smallest segment size. G. Software architecture and reproducibility
+Supervised risk rules. A depth-3 decision tree with min- The implementation uses Python with pandas, NumPy,
+imum leaf size 200, trained on the training split with churn SciPy, scikit-learn [40], XGBoost [7], lifelines [39],
+labelsandevaluatedonthetestsplit,givesplain-languagerules Plotly and Streamlit. The dashboard caches expensive fits
+for outreach prioritization. (st.cache_data, st.cache_resource) so that each
+model is fitted once per session. Section VII describes the
+user-facing pages; Appendix D is a reproducibility checklist.
+E. Survival module
+Dataandcovariates.DurationisTenure Months(min-
+VI. RESULTS
+imum 0.5 to include customers with zero tenure), the event
+A. Supervised learning: churn prediction
+is churn, and active customers are right-censored. Covariates
+are the 16 categorical fields (one-hot, first level dropped, 1) Model comparison: Table IV compares XGBoost with
+27 columns) and standardized monthly charges, giving 28 three baselines under identical preprocessing and split. XG-
+covariates; Total Charges is excluded because of the Boost obtains the highest cross-validated AUC (0.863 ±
+leakage described in Section IV-B. 0.010) and the highest test AP (0.672), but the margin over a
+Estimators. Kaplan–Meier curves with 95% confidence randomforest(0.861CVAUC,0.663AP)andoverlogisticre-
+bands by contract, internet type and segment; Nelson–Aalen gression(0.859,0.645)issmallerthanthefold-to-foldstandard
+cumulative hazards; a table of monthly hazards (events per deviationof0.009–0.014.Evenadepth-5decisiontreereaches
+customer-month at risk) by tenure band; and a Cox model 0.846CVAUC.Allfourmodelsthereforeliewithin0.013test
+with L2 penalty κ=0.05. AUC of each other (0.841–0.854). The conclusion is that this
+
+--- Page 10 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 10
+datasetisnearlysaturated:mostoftheavailablesignaliscar- Thefixedthresholdof0.50wasnottuned.TableVIIItherefore
+ried by a few fields and simple interactions (Section VI-A6), chooses each model’s threshold with two explicit rules on
+and model choice matters less than calibration, thresholding the training out-of-fold scores and reports the held-out result.
+and use of the scores. XGBoost is retained because it has Maximizing F moves the threshold to 0.56–0.60 for three
+1
+the best AP, supports exact TreeSHAP explanations and is the of the four models but raises F by at most 0.011 (logis-
+1
+modelrequestedforthedeployeddashboard;theothermodels tic regression 0.617→0.628; XGBoost 0.632→0.630; random
+are acceptable alternatives. forest unchanged), so 0.50 is already close to the F opti-
+1
+2) Test performance at threshold 0.50: At the fixed thresh- mum. Maximizing net benefit moves every model to a much
+old of 0.50, XGBoost reaches an accuracy of 0.756, a churn lower threshold (0.23–0.29), flags 778–848 instead of 538–
+precision of 0.527, a churn recall of 0.791, an F of 0.633, 585 customers, raises recall to 0.91–0.95 and the illustrative
+1
+an ROC AUC of 0.854 and an AP of 0.672 on the test set net benefit by $3,100–$3,600 (about 10%). The ranking of
+(TableV).Five-foldcross-validationonthetrainingdatagives the models does not change (XGBoost $36,340, tree $36,290,
+verysimilarvalues(recall0.814±0.030,AUC0.863±0.010), forest $36,180, logistic regression $35,490; differences of a
+so there is no sign of overfitting to the split. The confusion few hundred dollars are within test noise for 374 churners).
+matrix(Fig.10a)shows769truenegatives,266falsepositives, Two conclusions follow. First, the choice of threshold is a
+78 false negatives and 296 true positives: the model finds business decision rather than a modelling one: the F -optimal
+1
+296 of 374 churners (79.1%) and flags 562 customers, of rule loses money relative to 0.50 (XGBoost $30,910 versus
+whom52.7%actuallyleave.Becausetheprevalenceis26.5%, $33,160) because it ignores that a contact costs far less
+a precision of 0.527 means that flagged customers are twice than a saved customer is worth. Second, the cost figures are
+as likely to churn as an average customer. Accuracy (0.756) assumptions,sowekeep0.50asthecommonheadlineandlet
+isonlyslightlyabovethe0.735obtainedbyalwayspredicting the dashboard set the threshold from real costs.
+“stay”, which is why accuracy is not a useful headline here; 5) Ranking quality: gain and lift: If the retention team can
+the model is judged on recall, precision and ranking, and it only contact a fraction of the customers, the ranking matters
+deliberately trades accuracy for recall. morethanthethreshold.Fig.12showsthatcontactingthetop
+3) Probabilitycalibration: TherawXGBoostscoreisnota 10% of customers by score reaches 29.1% of all churners, the
+probability. Because the model is trained with a positive-class top 20% reaches 51.8%, the top 30% reaches 66.9% and the
+weight of 2.77, its scores are shifted upward: customers with top 50% reaches 89.4%. The observed churn rate is 77.3% in
+a raw score near 0.50 churn at only about 30% (Fig. 10b, thehighestscoredecile(lift2.91)and61.0%inthesecond(lift
+Table VI). After isotonic calibration on training out-of-fold 2.30),fallingto0.0%and0.7%inthetwolowestdeciles.The
+scoresthereliabilitycurvefollowsthediagonal.Onthetestset model therefore identifies a large group of customers who are
+theBrierscorefallsfrom0.158to0.134(aconstant-prevalence almost certain to stay, which is as useful for budget allocation
+predictorscores0.195)andtheexpectedcalibrationerrorfrom as identifying the likely leavers.
+0.126 to 0.026, a reduction of 79%. Ranking metrics are 6) Feature importance and explanations: Fig. 13 shows
+essentially unchanged because the isotonic map is monotone. two global views of what the model relies on. Permutation
+Thepracticalconsequenceisthata“0.50”decisionontheraw importance on the test set ranks Contract first (AUC drop
+score corresponds to a roughly 30% probability of churn, and 0.055), followed by Tenure Months (0.046) and Dependents
+that the displayed probabilities in the dashboard can be added (0.039); all remaining fields are below 0.01 (Internet Service
+up to expected losses. 0.008,TotalCharges0.008,OnlineSecurity0.006).TreeSHAP
+4) Threshold choice and business value: Fig. 11 and Ta- gives the same top three with mean absolute contributions
+ble VII show how the decision threshold trades recall for of 0.81 (Contract), 0.57 (Dependents) and 0.51 (Tenure) log-
+precision. Recall falls from 0.939 at 0.20 to 0.412 at 0.80, odds, followed by Internet Service (0.26), Total Charges
+whileprecisionrisesfrom0.413to0.730.TheF curveisflat (0.24), Monthly Charges (0.24), Online Security (0.22) and
+1
+between 0.40 and 0.60 (0.623–0.632), so the fixed threshold Payment Method (0.22). The agreement of two different im-
+of 0.50 sits on a plateau and is not sensitive to small changes. portance measures strengthens the finding. It also matches the
+At 0.50 the model flags 562 customers (39.9% of the test set) exploratoryanalysis,exceptthatDependentsismoreimportant
+and misses 78 churners. tothemodelthantheunivariateassociationsuggests.Asinthe
+To illustrate a cost-based choice we assumed (purely for EDA,Genderandphonefieldscontributenothing.Importance
+illustration; these are not properties of the dataset) a retention describes what the model uses, not what causes churn.
+value of $500, a success rate of 30% and a contact cost of 7) Data sufficiency: learning curve: Fig. 14 shows test
+$20. Under these assumptions the net benefit on the test set AUC as a function of the number of training customers. AUC
+is $33,160 at threshold 0.50 and is maximized at a lower rises from 0.833 with 563 customers to 0.849 with 1,971 and
+threshold of 0.26 ($36,340; 778 customers flagged, recall 0.8535 with 4,225, and is flat afterwards (0.8539 with all
+0.925, precision 0.445), a gain of 9.6%. A lower threshold is 5,634). The curve has plateaued, so more rows of the same
+preferablewheneveramissedchurnerismoreexpensivethana kindwouldaddlittle;improvementswouldhavetocomefrom
+wastedcontact.Thedashboardexposesthesethreeparameters new information (for example usage, complaints or network
+as sliders so that the operator can find the optimum for real quality) rather than from more of the same fields.
+costs; the default remains 0.50. 8) Hyperparameter tuning: A grid over maximum depth
+Is 0.50 optimal? Threshold optimization for all models. {2,3,4,5}, learning rate {0.03,0.05,0.10} and number of
+
+--- Page 11 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 11
+TABLEIV
+MODELCOMPARISON.CVAUCISTHEMEAN±STANDARDDEVIATIONOVERFIVESTRATIFIEDFOLDSOFTHETRAININGSET;ALLOTHERCOLUMNS
+AREMEASUREDONTHEHELD-OUTTESTSET(1,409CUSTOMERS,374CHURNERS)ATTHRESHOLD0.50.
+Model CV AUC Test AUC AP Accuracy Precision Recall F Brier
+1
+Logistic regression 0.859 ± 0.014 0.849 0.645 0.743 0.510 0.781 0.617 0.165
+Decision tree (depth 5) 0.846 ± 0.011 0.841 0.617 0.740 0.506 0.791 0.617 0.167
+Random forest 0.861 ± 0.009 0.853 0.663 0.762 0.535 0.770 0.632 0.154
+XGBoost (ours) 0.863 ± 0.010 0.854 0.672 0.756 0.527 0.791 0.632 0.158
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+0.0 0.2 0.4 0.6 0.8 1.0
+False positive rate
+etar
+evitisop
+eurT
+(a) ROC curves (test set)
+1.0
+0.9
+0.8
+0.7
+0.6
+0.5
+Logistic regression (0.849)
+Decision tree (depth 5) (0.841) 0.4
+Random forest (0.853)
+XGBoost (ours) (0.854) 0.3
+0.0 0.2 0.4 0.6 0.8 1.0
+Recall
+noisicerP
+(b) Precision–recall curves (test set)
+Logistic regression (AP 0.645)
+Decision tree (depth 5) (AP 0.617)
+Random forest (AP 0.663)
+XGBoost (ours) (AP 0.672)
+Fig. 9. ROC curves (a) and precision–recall curves (b) of the four models on the test set. The curves nearly coincide: differences between model families
+aresmallcomparedwiththegaptotherandombaselines.Thedottedhorizontallinein(b)isthechurnprevalence(26.5%).
+(a) Confusion matrix at threshold 0.50
+1.0
+Actual stay (74.3% 76 o 9 f row) (25.7% 26 o 6 f row) 0.8
+0.6
+0.4
+78 296
+Actual churn (20.9% of row) (79.1% of row) 0.2
+0.0
+Pred. stay Pred. churn 0.0 0.2 0.4 0.6 0.8 1.0
+Mean predicted value (decile bins)
+etar
+nruhc
+devresbO
+(b) Reliability diagram (test set)
+Perfect
+Raw XGBoost score
+Isotonic calibrated
+Fig.10. (a)ConfusionmatrixofXGBoostatthreshold0.50onthetestset(percentagesarerowshares).(b)Reliabilitydiagramindecilebins:therawscore
+(red)over-predictschurnacrosstherange,theisotonic-calibratedprobability(teal)followsthediagonal.
+(a) Precision, recall and F1 vs threshold
+1.0
+35
+0.8 30
+25
+0.6
+20
+0.4 15
+Precision 10
+0.2 Recall
+5
+F1
+0.0 0
+0.2 0.4 0.6 0.8 0.2 0.4 0.6 0.8
+Decision threshold on raw score Decision threshold on raw score
+)$
+dnasuoht(
+tfieneb
+teN
+(b) Illustrative net benefit (test set)
+Fig. 11. (a) Precision, recall and F1 as a function of the decision threshold on the raw score; the dashed line marks 0.50. (b) Illustrative net benefit from
+Eq.(6)withassumedretentionvalueV =$500,campaignsuccessrates=0.30andcontactcostc=$20;thedotmarksthemaximum.
+trees {150,300,500} (36 configurations) was evaluated with rate0.03,300trees).Thebestconfigurationthereforeimproves
+five-fold CV AUC on the training set (Fig. 15). The CV AUC on the default by only 0.0017 AUC, which is much smaller
+of the default configuration (depth 3, learning rate 0.05, 300 than the fold-to-fold standard deviation (0.010). The mean
+trees) is 0.8634, the median of the grid is 0.8608, the worst CV AUC by maximum depth is 0.8632 (depth 2), 0.8618 (3),
+configuration 0.8415 and the best 0.8651 (depth 3, learning 0.8582 (4) and 0.8544 (5); the deepest trees combined with
+
+--- Page 12 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 12
+100
+80
+60
+40
+20
+0
+0 20 40 60 80 100
+Customers contacted (%)
+)%(
+dehcaer
+srenruhC
+(a) Cumulative gain
+3.0 XGBoost
+Random 2.5
+2.0
+1.5
+1.0
+0.5
+0.0
+2 4 6 8 10
+Score decile (1 = highest risk)
+tfiL
+(b) Lift by decile
+Fig. 12. (a) Cumulative gain: contacting the 20% highest-scored customers reaches 51.8% of all churners (random contact would reach 20%). (b) Lift by
+scoredecile:thetopdecilechurnsat2.91timestheaveragerate;deciles9and10containalmostnochurners.
+(a) Permutation importance (b) TreeSHAP global importance
+Contract Contract
+Tenure Months Dependents
+Dependents Tenure Months
+Internet Service Internet Service
+Total Charges Total Charges
+Online Security Monthly Charges
+Monthly Charges Online Security
+Tech Support Payment Method
+Payment Method Tech Support
+Paperless Billing Multiple Lines
+Partner Partner
+Multiple Lines Paperless Billing
+0.00 0.01 0.02 0.03 0.04 0.05 0.06 0.0 0.2 0.4 0.6 0.8
+Drop in test ROC AUC Mean |SHAP contribution| (log-odds)
+Fig. 13. Global importance of customer fields: (a) permutation importance on the test set (mean ± sd of AUC drop over 10 repeats); (b) mean absolute
+TreeSHAPcontributiononthetestset.
+TABLEV TABLEVII
+XGBOOSTATTHRESHOLD0.50:FIVE-FOLDCVONTRAININGDATA THRESHOLDSWEEPONTHETESTSET(RAWSCORE)
+(MEAN±SD)ANDHELD-OUTTEST
+τ Flagged Prec. Recall F1 Missed Falsealarms
+Metric 5-fold CV Test
+0.20 850 0.413 0.939 0.574 23 499
+Accuracy 0.766±0.007 0.756 0.30 735 0.461 0.906 0.611 35 396
+Churn precision 0.539±0.009 0.527 0.40 654 0.489 0.856 0.623 54 334
+Churn recall 0.814±0.030 0.791 0.50 562 0.527 0.791 0.632 78 266
+0.60 474 0.565 0.717 0.632 106 206
+Churn F 0.648±0.013 0.633
+1 0.70 356 0.632 0.602 0.616 149 131
+ROC AUC 0.863±0.010 0.854
+0.80 211 0.730 0.412 0.526 220 57
+Average precision – 0.672
+TABLEVI leaves several parameters fixed (minimum child weight, sub-
+ISOTONICMAPFROMRAWSCORETOCALIBRATEDPROBABILITY,AND sampling, γ, L1 and L2 penalties), so a 100-configuration
+EFFECTONTESTMETRICS random search over all nine was run with the same folds.
+The default scores 0.8632 CV AUC in this run, the best
+Raw 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9
+Calibrated 0.06 0.12 0.18 0.21 0.30 0.38 0.47 0.56 0.73 configuration 0.8658 (+0.0026; depth 4, learning rate 0.011,
+776 trees, minimum child weight 1, row/column subsample
+Measure(test) Raw Calibrated 0.61/0.52, γ = 3.4, L1 0.93, L2 9.3), the median 0.8629 and
+Brierscore 0.158 0.134 theworst0.8300;44ofthe100configurationsbeatthedefault
+Expectedcalibrationerror 0.126 0.026
+and the ten best average 0.8653. By depth the mean CV AUC
+is 0.8628, 0.8636, 0.8609, 0.8587 and 0.8578 for depths 2 to
+6. The rank correlations with CV AUC are small: −0.36 for
+many trees and a high learning rate perform worst (0.8415), a depth, +0.33 for γ, +0.32 for the L1 weight and +0.30 for
+sign of overfitting, while depths 2 and 3 are indistinguishable row subsampling, i.e. shallower and more regularized models
+(best0.8647and0.8651).Wekeepthedefault,becauseagain are slightly better, but no parameter matters much. Refitted
+of this size cannot be distinguished from noise. on the training set the best configuration reaches a test AUC
+Random search over nine hyperparameters. The grid of 0.8593 against 0.8539 for the default (AP 0.675 versus
+
+--- Page 13 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 13
+TABLEVIII
+DECISIONTHRESHOLDSCHOSENONTRAININGOUT-OF-FOLDSCORESANDEVALUATEDONCEONTHETESTSET.NETBENEFITUSESTHEILLUSTRATIVE
+COSTSOFTABLEVII(VALUE$500,SAVERATE30%,CONTACTCOST$20).FORTHERANDOMFORESTTHEF1-OPTIMALTHRESHOLDIS0.50.
+Model Rule Threshold Precision Recall F1 Netbenefit($)
+Logisticregression Fixed 0.50 0.510 0.781 0.617 32,360
+MaxF1 0.60 0.559 0.717 0.628 30,620
+Maxnetbenefit 0.29 0.436 0.912 0.589 35,490
+Decisiontree Fixed 0.50 0.506 0.791 0.617 32,700
+MaxF1 0.56 0.549 0.733 0.628 31,120
+Maxnetbenefit 0.27 0.419 0.949 0.581 36,290
+Randomforest Fixed/maxF1 0.50 0.535 0.770 0.632 32,440
+Maxnetbenefit 0.23 0.418 0.947 0.580 36,180
+XGBoost Fixed 0.50 0.527 0.791 0.632 33,160
+MaxF1 0.59 0.556 0.725 0.630 30,910
+Maxnetbenefit 0.26 0.445 0.925 0.601 36,340
+0.855
+0.850
+0.845
+0.840
+0.835
+0.830
+1000 2000 3000 4000 5000
+Training customers
+CUA
+COR
+tseT
+TABLEIX
+Learning curve (mean ± sd, 4 resamples)
+FEATURE-ENGINEERINGEXPERIMENT(XGBOOST,DEFAULT
+HYPERPARAMETERS)
+Feature set CV AUC Test AUC
+Baseline (19 fields) 0.8634 0.8539
++ add-on count 0.8634 0.8535
++ charge ratio 0.8634 0.8528
++ new-customer flag 0.8631 0.8536
++ fiber month-to-month flag 0.8632 0.8542
++ auto-pay flag 0.8632 0.8524
+All five 0.8626 0.8536
+dataset,anda reasonclassifierwould onlygenerateconfident-
+lookingguesses.Wedonotuseit.Thisisausefulwarning:the
+Fig. 14. Learning curve: test AUC versus training-set size (four stratified existence of a column does not imply that it can be predicted.
+resamplespersize).Thecurveisflatbeyondroughly4,000customers.
+B. Unsupervised learning: customer segmentation
+0.672). This +0.005 is of the order of the sampling error of
+a 1,409-customer test set and comes from picking the best of 1) Choosing the number of clusters: Fig. 16 and Table X
+100, so it is optimistic. A wide search therefore confirms the show the validity indices of K-Means for k =2,...,8 on all
+grid: the ceiling is near 0.86 AUC, and we keep the default customers, and for k = 2,...,6 on internet customers only.
+configuration. For all customers the silhouette is nearly the same for k =2
+9) Feature engineering: Five engineered features were (0.253) and k = 3 (0.251) and falls to 0.206 at k = 4 and
+added to the baseline one at a time and together: the number 0.131 at k = 8; Calinski–Harabasz peaks at k = 3 (2,243)
+of add-on services, the ratio of total charges to tenure × and Davies–Bouldin is lowest at k = 2 (1.33). The inertia
+monthly charges (a proxy for price changes), a new-customer curvehasanelbowatk =3.Weusek =3becauseCalinski–
+flag (tenure ≤12), a fiber month-to-month flag, and an auto- Harabasz is maximal there and the inertia curve bends, and
+pay flag. As Table IX shows, CV AUC changes by at most because it gives groups that can be named, but we stress that
+0.0008ineitherdirectionandtestAUCvariesbetween0.8524 all silhouettes are close to 0.25, which indicates weak cluster
+and0.8542aroundthebaseline0.8539.Noneoftheengineered structure. For internet customers alone the best silhouette is
+features helps. This is expected for boosted trees, which can 0.208 at k = 2 and 0.158 at k = 3, a further sign that the
+already form such interactions from the raw fields. three internet segments are not separated by clear boundaries.
+10) Negative result: churn reasons are not predictable: 2) Method comparison and stability: Table XI compares
+The dataset records a reason for each churner. We grouped the methods at k = 3. K-Means has a silhouette of 0.251,
+the20recordedreasonsintofivecategoriesandtrainedlogistic Davies–Bouldinof1.60andCalinski–Harabaszof2,243;Ward
+regression and XGBoost among the 1,869 churners with five- linkage is slightly worse on all three (0.231, 1.65 and 2,013),
+fold cross-validation, using the same 19 fields. Accuracy was and the two partitions agree with ARI 0.693. DBSCAN at
+0.320and0.303respectively,comparedwith0.332foralways the untuned setting (ε = 2, m = 10) finds three clusters but
+predicting the most frequent category, and the one-versus-rest labels 36.9% of customers as noise, and its indices (silhouette
+AUCofeverycategorywasbetween0.49and0.56.Thestated 0.220)referonlytothe63.1%ofnon-noisepointsandarenot
+reason is therefore not related to the customer profile in this comparable; tuning it is described next. K-Means is retained.
+
+--- Page 14 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 14
+2
+3
+4
+5
+0.03 0.05 0.1
+Learning rate
+htped
+xaM
+300 trees: 5-fold CV AUC
+0.8647 0.8647 0.8626 2
+0.8651 0.8634 0.8587 3
+0.8630 0.8603 0.8524 4
+0.8602 0.8556 0.8476 5
+0.03 0.05 0.1
+Learning rate
+htped
+xaM
+500 trees: 5-fold CV AUC
+0.8646 0.8628 0.8600
+0.8629 0.8606 0.8539
+0.8600 0.8555 0.8453
+0.8560 0.8502 0.8415
+Fig.15. Five-foldCVAUCforthehyperparametergrid(shownfor300and500trees).Thesurfaceisflatfordepths2–3anddegradesfordeepertrees.
+Silhouette ↑ Davies–Bouldin ↓ Calinski–Harabasz ↑ Inertia (elbow) ↓
+0.25 Single-stage (all) 2.4
+Internet only 2.2 2000 60000
+0.20 2.0
+1.8 1500 50000
+0.15 1.6
+1000 40000
+1.4
+0.10
+2 4 6 8 2 4 6 8 2 4 6 8 2 4 6 8
+k k k k
+Fig.16. ValidityindicesofK-Meansasafunctionofkforallcustomers(teal)andforinternetcustomersonly(coral).Thedashedlinemarksk=3.Arrows
+indicatethepreferreddirection.
+TABLEX
+K-MEANSVALIDITYINDICESBYNUMBEROFCLUSTERS
+200
+All customers Internet only
+175
+k Sil. DB CH Sil. DB CH
+2 0.253 1.33 2112 0.208 1.79 1643 150
+3 0.251 1.60 2243 0.158 2.00 1244
+125
+4 0.206 1.94 1806 0.144 2.13 1013
+5 0.188 2.12 1518 0.107 2.26 848
+100
+6 0.151 2.13 1324 0.107 2.37 752
+7 0.133 2.16 1185 – – – 75
+8 0.131 2.20 1079 – – –
+50
+25
+TABLEXI
+CLUSTERINGMETHODSATk=3(ALLCUSTOMERS)
+0
+Method Sil. DB CH Notes
+K-Means 0.251 1.60 2243 stable (ARI 0.99)
+Ward 0.231 1.65 2013 ARI 0.693 vs K-Means
+DBSCAN 0.220† 1.53† 1248† 3 clusters, 36.9% noise
+† non-noisepointsonly;notcomparable.
+The K-Means solution is very stable: the ARI between the
+reference solution and re-fits with different seeds is 0.9995
+on average (minimum 0.9986), and with bootstrap resamples
+0.988 on average (minimum 0.978). Instability is therefore
+not a concern; the question is whether the stable clusters are
+meaningful (Section VI-B5).
+3) TuningDBSCAN: TheuntunedDBSCANsetting(ε=2,
+m=10)wasinheritedfromthefirstnotebook.Fig.18ashows
+the k-distance curves: the knee lies at ε ≈ 2.50, 2.57, 2.88
+and 3.00 for m = 5, 10, 20 and 50, i.e. above the original
+2.0. Table XII and Fig. 18b show the effect of ε at m =
+ecnatsid
+egreM
+Ward dendrogram (last 24 merges)
+Fig.17. Warddendrogramtruncatedtothelast24merges.Thelargestmerge
+distances occur at the top two or three joins, supporting a small number of
+broadgroupsratherthanmanyfineones.
+10. Below the knee DBSCAN either shatters the data into
+many tiny clusters (53 clusters and 86.3% noise at ε = 1) or
+discardsalargeshareofcustomers(36.9%noiseattheoriginal
+ε = 2). Between ε = 2.5 and 3.5 the result is stable: two
+clusters of 5,517 (78.3%) and 1,526 (21.7%) customers with
+atmost0.7%noise,silhouette0.253onallcustomersatε=3,
+and identical results for m = 5, 20 and 50 at ε = 3. Above
+ε = 4 everything merges into one cluster. The two clusters
+are exactly the internet and no-internet customers found by
+HDBSCAN,andthetunedDBSCANsilhouette(0.253)equals
+thatofK-Meanswithk =3(0.251).Highsilhouettesatsmall
+ε (e.g. 0.678 at ε = 1) are an artefact of keeping only a few
+dense points while most customers are noise and must not be
+
+--- Page 15 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 15
+TABLEXII TABLEXIII
+DBSCANATm=10FORDIFFERENTε(SILHOUETTEOFNON-NOISE SINGLE-STAGEK-MEANS(k=3)PROFILE
+POINTS,ESTIMATEDONA3,000-POINTSAMPLE)
+Segment Cust. Churn Lift Churners Med. tenure
+ε Clusters Noise(%) Silhouette Largestcluster(%)
+K1 mixed, short tenure 3192 44.0% 1.66 75.2% 12
+1.0 53 86.3 0.678 8.3 K2 no internet 1526 7.4% 0.28 6.0% 25
+1.5 7 46.6 0.153 42.0 K3 fiber, long tenure 2325 15.1% 0.57 18.8% 60
+2.0(original) 3 36.9 0.219 61.2
+2.5 2 0.7 0.253 78.2
+3.0 2 0.0 0.252 78.3
+3.5 2 0.0 0.252 78.3 and churn rises from 0.066 at k = 2 to 0.092 at k = 3 and
+4.0 1 0.0 – 100
+doesnotimproveatk =4(0.092)ork =5(0.084).Atk =3
+the riskiest segment has 56.8% churn and holds 61.0% of the
+read as good clustering. Tuned DBSCAN therefore does not churners among internet customers, and the safest has 13.7%.
+findthreeclusters,anditshouldnotbeforcedto:itdetectsthe At k = 4 the riskiest segment is no riskier (56.4%) and the
+onerealdensityboundary,whichthetwo-stagedesignusesas extra group only splits a low-risk population further (6.2%
+its first stage, while the split of the internet customers into churn); at k = 5 the high-risk group is cut in two and the
+three groups is a partition of a gradient chosen for usefulness top segment holds only 36.3% of churners. k =3 is thus the
+(next subsection). smallest value at which the churn information saturates. This
+4) Single-stage versus two-stage segmentation: Single- is a pragmatic, not a statistical, justification, consistent with
+stage K-Means (k = 3) gives (Table XIII, Fig. 19a): a large the finding that the segments are a gradient.
+mixed short-tenure group K1 of 3,192 customers (45.3% of 6) Visualizing the segments: Fig. 20 projects the 46-
+the base, median tenure 12 months) with 44.0% churn that dimensionalfeaturespacetotwoprincipalcomponents,which
+contains 75.2% of all churners; a no-internet group K2 of together explain only 47.7% of the variance. The no-internet
+1,526 customers at 7.4%; and a long-tenure fiber group K3 segment (blue) forms a compact, clearly separated island,
+of 2,325 customers at 15.1%. K1 is too broad to act on: it whereas the three internet segments form a continuous band
+mixes DSL and fiber customers whose churn rates differ by a ordered by tenure and contract with no gaps. The right panel
+factor of two. colours the same map by actual churn: churners are concen-
+The two-stage segmentation (Table XIV, Fig. 19b) first sets trated in the region occupied by S1. This visual impression
+aside the no-internet customers and then applies K-Means is quantified in the next subsection. The heatmap in Fig. 21
+(k = 3) to the remaining 5,517. It splits K1 into a much shows what distinguishes the segments in standardized units:
+riskier group and a moderate group: S1 is high in month-to-month, fiber, electronic check and
+paperlessbillingandverylowintenureanddependents;S3is
+• S1, new fiber month-to-month (1,889 customers,
+theoppositeintenureandadd-onservicesandhighinmonthly
+26.8%): 95% month-to-month, 98% fiber, median tenure
+charges; S4 is characterized by low charges and the absence
+12 months, $84.5 per month, 62.7% pay by electronic
+of internet.
+checkandonly8.8%havedependents.Churn56.7%(lift
+7) Howrealarethesesegments?: Astableclusteringisnot
+2.14), holding 57.4% of all churners.
+necessarily a meaningful one: K-Means will always return k
+• S2, DSL month-to-month (1,701, 24.1%): 100% DSL,
+clusters. We therefore tested the segmentation in four ways.
+68%month-to-month,$50.7permonth.Churn24.7%(lift
+0.93), 22.5% of churners. 1) Density-based structure. Tuned DBSCAN (Table XII)
+• S3,long-tenurecommitted(1,927,27.4%):meantenure and HDBSCAN agree. HDBSCAN on a 10-component
+59 months, 46% on two-year contracts, 65% fiber, $92.4 PCA projection returned exactly two clusters for every
+per month and 4.1 add-on services on average. Churn minimum cluster size tested (100, 200 and 400): 5,517
+13.7%, 14.1% of churners. internetcustomersand1,526customerswithoutinternet,
+• S4, no internet (1,526, 21.7%): $21.1 per month, 8% with no noise (Fig. 22). The only density-separated
+pay by electronic check, no add-ons by definition. Churn structure in the data is internet versus no internet.
+7.4%, 6.0% of churners. 2) Per-segment silhouette. The no-internet segment has
+The highest-risk segment now churns at 56.7% instead of a silhouette of 0.42, indicating real separation. The
+44.0%, and is 41% smaller (1,889 versus 3,192 customers). threeinternetsegmentsscore0.188(S1),0.068(S2)and
+The trade-off is that it contains fewer of the churners (57.4% 0.180(S3);theoverallsilhouetteofthefoursegmentsis
+versus 75.2%): the two-stage approach is more precise, the 0.207. S2 is essentially unseparated from its neighbours
+single-stage group more inclusive. Which is preferable de- (Fig. 23).
+pendsonthebudgetoftheretentionteam;thedashboardoffers 3) Stability.SeedARI0.9998(minimum0.9995)andboot-
+both views. strap ARI 0.986 (minimum 0.969): the same partition is
+5) Why k = 3 inside the internet group: Because the found regardless of seed or resampling.
+internet customers form a gradient, silhouette cannot choose 4) Comparison with rules. A four-rule scheme without
+k: it falls steadily from 0.208 at k = 2 to 0.107 at k = 5 any clustering (Table XVI) separates churn as well as
+(TableXV).Thechoiceisinsteadmadeonwhatthesegments or better than clustering.
+tellaretentionteamaboutchurn.TheNMIbetweensegments Weconcludethatthethreeinternetsegmentsareagradient of
+
+--- Page 16 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 16
+3.5
+3.0
+2.5
+2.0
+1.5
+1.0
+0.5
+0.0
+0 20 40 60 80 100
+Customers sorted by distance (%)
+ruobhgien
+ht-m
+ot
+ecnatsiD
+(a) k-distance curves (dots: knee)
+m=5 80
+m=10
+m=20
+m=50 60
+original ε=2
+40
+20
+0
+1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5
+ε (m=10)
+)%(
+esioN
+(b) Noise and number of clusters
+2 clusters,
+<1% noise
+101
+100
+sretsulC
+Fig.18. DBSCANtuning.(a)k-distancecurvesform=5,10,20,50withthekneemarked;thedashedlineistheoriginalε=2.(b)Shareofnoise(left
+axis)andnumberofclusters(rightaxis,logscale)againstεform=10;betweenε=2.5and3.5DBSCANreturnstwoclusterswithalmostnonoise.
+TABLEXIV
+TWO-STAGESEGMENTATION:PROFILEOFTHEFOURSEGMENTS(OVERALLCHURNRATE26.5%)
+Segment Cust. Share Churn rate Lift Churners captured Med. tenure Monthly $ Dep. E-check Add-ons
+S1 New fiber M2M 1889 26.8% 56.7% 2.14 57.4% 12 84.5 8.8% 62.7% 1.66
+S2 DSL M2M 1701 24.1% 24.7% 0.93 22.5% 17 50.7 23.3% 31.1% 1.90
+S3 Long committed 1927 27.4% 13.7% 0.52 14.1% 62 92.4 26.0% 27.5% 4.14
+S4 No internet 1526 21.7% 7.4% 0.28 6.0% 25 21.1 36.9% 8.0% 0.00
+70
+60
+50
+40
+30
+20
+10
+0
+K1 mixed K2 no K3 fiber
+short tenure internet long tenure
+)%(
+etar
+nruhC
+(a) Single-stage K-Means (k = 3) (b) Two-stage segmentation
+70
+56.7%
+60 (1,889)
+44.0% 50
+(3,192)
+40
+30 24.7%
+(1,701)
+15.1% 20 13.7%
+7.4% (2,325) (1,927) 7.4%
+(1,526) 10 (1,526)
+0
+S1 new fiber S2 DSL S3 long S4 no
+M2M M2M committed internet
+Fig. 19. Churn rate and size of segments: (a) single-stage K-Means (k = 3); (b) two-stage segmentation. The dashed line is the overall rate of 26.5%.
+Splittingthebroadshort-tenuregroupisolatesasegmentwith56.7%churn.
+3
+2
+1
+0
+−1
+−2
+−3 −2 −1 0 1 2 3 4
+PC1
+2CP
+(a) Two-stage segments (PCA, 48% variance)
+3
+2
+1
+0
+−1
+S1 New fiber M2M
+S S 2 3 D Lo S n L g M -te 2 n M ure committed −2
+S4 No internet
+−3 −2 −1 0 1 2 3 4
+PC1
+2CP
+(b) Same map coloured by actual churn (red = churned)
+Fig.20. Principal-componentmapofcustomers(47.7%ofvariance):(a)colouredbytwo-stagesegment,(b)colouredbyactualchurn(red).Themapisfor
+displayonly;clusteringusedall46features.
+tenure and contract commitment, cut by K-Means into three 8) Comparisonwithsimplerulesandsupervisedrisktrees:
+convenient,reproducibleandusefulpieces,ratherthannatural Table XVI and Fig. 24 compare three groupings by how
+clusters. The conclusion is not a weakness of the method but strongly they concentrate churn. The four rules (no internet;
+a property of the data: customers differ continuously, and the new month-to-month; older month-to-month; committed) give
+useful part of segmentation is the ordering by risk. 58.3% churn in the top group of 1,606 customers, which
+
+--- Page 17 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 17
+TABLEXV
+K-MEANSINSIDETHE5,517INTERNETCUSTOMERSFORk=2,...,5.
+TOP=RISKIESTSEGMENT;SHARE=ITSSHAREOFTHECHURNERS
+AMONGINTERNETCUSTOMERS.
+k Sil. DB NMI Topchurn(%) Lowest(%) Topshare(%) Minsize
+2 0.208 1.79 0.066 43.0 16.1 79.0 2295
+3 0.158 2.00 0.092 56.8 13.7 61.0 1701
+4 0.144 2.13 0.092 56.4 6.2 60.5 1007
+5 0.107 2.26 0.084 60.0 6.3 36.3 973
+Segment profile (cell = raw mean)
+Tenure (months) 16 22 59 31
+Monthly charges 84 51 92 21
+Month-to-month 0.95 0.68 0.20 0.34 1.5
+Two-year contract 0.00 0.09 0.46 0.42 1.0
+Fiber optic 0.98 0.00 0.65 0.00
+0.5
+DSL 0.02 1.00 0.35 0.00
+0.0
+Has dependents 0.09 0.23 0.26 0.37
+−0.5 Senior citizen 0.28 0.11 0.20 0.03
+Electronic check 0.63 0.31 0.27 0.08 −1.0
+Paperless billing 0.78 0.54 0.69 0.29 −1.5
+Has partner 0.34 0.38 0.72 0.48
+Add-on services 1.66 1.90 4.14 0.00
+S1 S2 S3 S4
+naem
+llarevo
+morf
+sved
+.dtS
+Fig.21. Standardizedprofileofthefoursegments;thecolouristhedeviation
+fromtheoverallmeaninstandarddeviations,theprintedvalueistherawmean
+(proportionsforbinaryfields).
+3
+2
+1
+0
+−1
+−2
+−3 −2 −1 0 1 2 3 4
+PC1
+2CP
+Silhouette by segment (dashed = overall mean)
+S4
+S3
+S2
+S1
+0.0 0.2 0.4
+Silhouette coefficient
+Fig. 23. Silhouette plot of the four segments; S4 (no internet) has a mean
+silhouetteof0.42,theinternetsegments0.07–0.19.
+TABLEXVI
+COMPARISONOFGROUPINGSBYCHURNSEPARATION(SIZE=
+CUSTOMERSINTHETOPSEGMENT;SHARE=SHAREOFALLCHURNERSIN
+IT)
+Approach Seg. Top churn Size Share NMI
+Single K-Means 3 44.0% 3192 75.2% 0.086
+Two-stage 4 56.7% 1889 57.4% 0.096
+Four rules 4 58.3% 1606 50.1% 0.113
+group, not a large gain in separating churn. This is worth
+emphasizing, because clustering is easy to present as more
+sophisticated than it is useful.
+Asuperviseddepth-3decisiontree(trainedonchurnlabels,
+evaluatedonthetestsplit)issharper,asexpected(TableXVII,
+Density-based check: only two clusters Fig. 25). Its top leaf (month-to-month, fiber, tenure ≤ 13
+months) has 67.0% churn on 197 test customers and contains
+HDBSCAN cluster 0 (n=5,517)
+35.3%ofthetestchurners;itsthreeleaveswiththelowestrisk
+HDBSCAN cluster 1 (n=1,526)
+have2.9%,7.8%and8.4%.Testratesareclosetotrainingrates
+for the high-risk leaves (71.0% versus 67.0%, 43.2% versus
+48.8%), confirming that the rules generalize. These are risk
+groups for outreach, not customer types, because the labels
+were used to form them.
+C. Survival analysis: when do customers leave?
+1) Retention by contract and internet type: Fig. 26 and
+Table XVIII show Kaplan–Meier retention. Month-to-month
+customersretain78.6%after6months,70.3%after12,58.6%
+after 24, 39.7% after 48 and 12.9% after 72 months, with
+a median survival time of 35 months. One-year customers
+Fig. 22. HDBSCAN (minimum cluster size 200) on the PCA projection
+returnstwoclusters,5,517and1,526customers,withnonoise. retain 99.1% after 12 and 91.7% after 48 months, and two-
+year customers 99.6% after 48 months; the median is not
+reachedforeither.Thedropoftheone-yearcurveaftermonth
+holds 50.1% of the churners, and have the highest normalized 48 (to 56.8% at 72 months) may reflect customers leaving
+mutual information with churn (0.113 versus 0.096 for the at the end of long contracts, although estimates beyond 60
+two-stage segments and 0.086 for single-stage K-Means). The months rest on few customers at risk; this time pattern cannot
+rulesarethereforeastrong,transparentbaseline:thetwo-stage be seen in the classifier. Within month-to-month customers,
+segmentationaddsadistinctionbetweenfiberandDSLwithin fiber customers have the lowest 12-month retention (68.1%),
+month-to-month customers and a closer description of each followed by DSL (72.7%) and customers without internet
+
+--- Page 18 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 18
+60
+40
+20
+0
+Single-stage Two-stage Four
+K-Means rules
+)%(
+tnemges
+pot
+ni
+srenruhC
+(a) Concentration of churners
+75.2 60
+50
+57.4
+50.1 40
+30
+20
+10
+0
+Single-stage Two-stage Four
+K-Means rules
+)%(
+nruhc
+tnemges
+tsehgiH
+(b) Highest-risk segment churn rate
+56.7 58.3
+44.0
+Fig.24. Concentrationofchurnersinthetopsegment(a)andchurnrateofthehighest-risksegment(b)forsingle-stageK-Means,two-stagesegmentation
+andthefour-rulescheme.
+TABLEXVII
+SUPERVISEDRISKTREE(DEPTH3,MINIMUMLEAF200):PLAIN-LANGUAGELEAFRULESWITHTRAINANDHELD-OUTTESTCHURNRATES
+Leaf Rule Train churn Test customers Test churn Share of test churners
+R1 Month-to-month, fiber optic, tenure ≤ 13 months 71.0% 197 67.0% 35.3%
+R2 Month-to-month, not fiber, tenure ≤ 3 months 43.2% 123 48.8% 16.0%
+R3 Month-to-month, fiber optic, tenure > 13 months 42.2% 224 40.2% 24.1%
+R4 One-year contract, monthly charges > $94 21.5% 73 26.0% 5.1%
+R5 Month-to-month, not fiber, tenure > 3 months 19.8% 229 20.5% 12.6%
+R6 One/two-year, charges ≤ $94, no online security 9.8% 107 8.4% 2.4%
+R7 Two-year contract, monthly charges > $94 7.9% 77 7.8% 1.6%
+R8 One/two-year, charges ≤ $94, online security (or no internet) 2.4% 379 2.9% 2.9%
+70
+60
+50
+40
+30
+20
+10
+0
+R1 R2 R3 R4 R5 R6 R7 R8
+)%(
+etar
+nruhC
+TABLEXIX
+Risk-tree leaves: train vs test churn
+CHURNHAZARDBYTENUREBAND
+Train
+Tenure (months) Churn events Monthly churn rate
+Held-out test
+0–3 597 3.04%
+3–6 187 1.07%
+6–12 253 0.80%
+12–24 294 0.56%
+24–48 325 0.44%
+48–72+ 213 0.63%
+Total 1869 –
+hazard is highest in the first three months (3.04% per month,
+597 of the 1,869 events) and falls to 1.07% in months 3–6,
+Fig.25. Trainingandheld-outchurnrateoftheeightleavesoftherisktree. 0.80% in months 6–12, 0.56% in months 12–24 and 0.44%
+in months 24–48, before rising slightly to 0.63% after month
+48. One third (31.9%) of all churn events thus occurs in the
+TABLEXVIII
+first quarter of a customer’s life, and 55.5% in the first year.
+KAPLAN–MEIERRETENTION(SHARESTILLACTIVE)
+Aretentionprogrammeshouldthereforestartwithonboarding
+Group 6 mo. 12 mo. 24 mo. 48 mo. 72 mo. rather than wait until a customer has been unhappy for years.
+The Nelson–Aalen curves (Fig. 28b) tell the same story: the
+Month-to-month 0.786 0.703 0.586 0.397 0.129
+One year 0.997 0.991 0.978 0.917 0.568 cumulative hazard of month-to-month customers rises steeply
+Two year 1.000 1.000 1.000 0.996 0.936 at first and then grows almost linearly, while that of two-year
+customers is almost flat.
+M2M, fiber 0.779 0.681 0.550 – –
+M2M, DSL 0.784 0.727 0.637 – – 3) Retention by segment: a caution: Fig. 28a shows
+M2M, no internet 0.838 0.786 0.730 – –
+Kaplan–Meier curves for the four two-stage segments: S1
+retains 62.8% after 12 months and 16.5% after 48, S2 81.3%
+and66.3%,S3100%and95.1%,S493.5%and91.8%.These
+(78.6%); the gap widens to 55.0%, 63.7% and 73.0% at 24 curves must be read with care: the segments were formed
+months. using tenure itself, so their curves are descriptive only. For
+2) Hazard by tenure: Fig. 27 and Table XIX show the example, S3 contains no customer with less than 13 months
+monthly churn rate (events per customer-month at risk). The of tenure and no churner before month 24, so its curve is flat
+
+--- Page 19 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 19
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+0 10 20 30 40 50 60 70
+Months since joining
+evitca
+llits
+erahS
+(a) Retention by contract (95% CI) (b) Month-to-month customers by internet type
+1.0
+Fiber optic (M2M)
+DSL (M2M)
+0.8 No internet (M2M)
+0.6
+0.4
+Month-to-month 0.2
+One year
+Two year
+0.0
+0 10 20 30 40 50 60 70
+Months since joining
+Fig.26. Kaplan–Meierretentioncurveswith95%confidencebands:(a)bycontracttype;(b)month-to-monthcustomersbyinternetservice.
+3.0
+2.5
+2.0
+1.5
+1.0
+0.5
+0.0
+0–3 3–6 6–12 12–24 24–48 48–72+
+Tenure band (months)
+)%(
+etar
+nruhc
+ylhtnoM
+(a) Hazard by tenure band
+3.04 600
+500
+400
+300
+1.07 0.80 200
+0.56 0.44 0.63 100
+0
+0–3 3–6 6–12 12–24 24–48 48–72+
+Tenure band (months)
+stneve
+nruhC
+(b) Number of churn events
+597
+325
+294 253
+213 187
+Fig.27. Churnhazardbytenureband:(a)monthlychurnrate;(b)numberofchurnevents.Earlytenurecarriesthehighesthazard.
+TABLEXX TABLEXXI
+COXMODEL:PREDICTEDVERSUSOBSERVEDCHURNBYMONTH12(TEST COXMODEL:SELECTEDHAZARDRATIOS(95%CI)
+SET,281–282CUSTOMERSPERGROUP)
+Covariate HR (95% CI)
+Risk group Predicted Observed
+Two-year contract 0.207 (0.177–0.243)
+1 (lowest) 0.010 0.000 One-year contract 0.351 (0.309–0.400)
+2 0.033 0.007 Dependents 0.468 (0.406–0.539)
+3 0.093 0.099 Online security 0.556 (0.498–0.621)
+4 0.223 0.255 Online backup 0.579 (0.526–0.637)
+5 (highest) 0.486 0.486 Tech support 0.639 (0.572–0.714)
+Partner 0.685 (0.626–0.749)
+Fiber optic 1.397 (1.230–1.587)
+Mailed check 1.466 (1.284–1.674)
+at 1.0 for reasons of construction rather than loyalty. Survival Electronic check 1.621 (1.459–1.802)
+analysis by segment is therefore used for description of long-
+run behavior and not for comparing segments at early times;
+the comparisons by contract, which do not depend on tenure, 0.243) and a one-year contract with 65% lower hazard (HR
+are the cleaner evidence. 0.351). Having dependents (0.468), online security (0.556),
+4) Cox proportional hazards model: On the held-out 20% online backup (0.579), tech support (0.639) and a partner
+the Cox model reaches a concordance index of 0.854. For (0.685)areprotective;fiberoptic(1.397),mailedcheck(1.466)
+comparison, a Cox model with contract alone reaches 0.767 andelectroniccheck(1.621)areassociatedwithearlierchurn.
+and one with contract and internet service 0.777, so the other The hazard ratios are conditional on all other fields, so, for
+fields add 0.08–0.09 of concordance (Fig. 29b). The AUC example,thepenaltyforfiberopticismuchsmaller(1.40)than
+for churn within 12 months, among the 1,187 test customers the raw churn-rate ratio (41.9% versus 19.0%), because most
+with a known 12-month outcome (base rate 18.1%), is 0.887. of the fiber effect in the raw data is explained by contract,
+Predicted and observed 12-month churn agree in the three tenure and missing protective services.
+upper risk groups (Table XX, Fig. 29a): 9.3% versus 9.9%, 5) Predicted versus observed retention and the
+22.3% versus 25.5% and 48.6% versus 48.6%; in the two proportional-hazards assumption: Fig. 31 and Table XXII
+lowest groups both are below 4%, where the model slightly compare the Cox model’s average predicted retention of each
+over-predicts (3.3% versus 0.7%). segment with the Kaplan–Meier estimate (this fit uses all
+The hazard ratios (Fig. 30, Table XXI; full table in Ap- customers, so the comparison is in-sample). At 6 and 12
+pendix C) agree with the classifier. A two-year contract is months the two agree within about 2 percentage points for S1
+associated with 79% lower hazard (HR 0.207, 95% CI 0.177– (74.7% versus 74.5% at 6 months; 64.8% versus 62.8% at 12
+
+--- Page 20 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 20
+1.0
+0.8
+0.6
+0.4
+0.2
+0.0
+0 10 20 30 40 50 60 70
+Months since joining
+evitca
+llits
+erahS
+(a) Retention by two-stage segment
+2.00
+1.75
+1.50
+1.25
+1.00
+0.75
+S1 New fiber M2M 0.50
+S2 DSL M2M
+S3 Long committed 0.25
+S4 No internet 0.00
+0 10 20 30 40 50 60 70
+Months since joining
+drazah
+evitalumuC
+(b) Cumulative hazard by contract (Nelson–Aalen)
+Month-to-month
+One year
+Two year
+Fig. 28. (a) Kaplan–Meier retention by two-stage segment (descriptive: segments are defined partly by tenure). (b) Nelson–Aalen cumulative hazard by
+contract.
+0.5
+0.4
+0.3
+0.2
+0.1
+0.0
+1 2 3 4 5
+lowest highest
+21 htnom
+yb
+nruhC
+(a) Cox calibration, held-out test
+0.90
+Predicted 0.85
+Observed (KM) 0.80
+0.75
+0.70
+0.65
+0.60
+0.55
+0.50
+Contract Contract + All fields
+only internet (Cox)
+)tset(
+xedni
+ecnadrocnoC
+(b) Ranking accuracy
+0.854
+0.767 0.777
+Fig. 29. (a) Predicted versus observed (Kaplan–Meier) churn by month 12 in five risk groups on the held-out test set. (b) Concordance index of the Cox
+modelwithcontractonly,contractplusinternetservice,andallfields.
+TABLEXXII
+Cox model: strongest effects
+SEGMENTRETENTION:KAPLAN–MEIEROBSERVED/COXPREDICTED
+Pay: Electronic check
+(SEGMENTSASINTABLEXIV)
+Pay: Mailed check
+Segment 6mo. 12mo. 24mo. 48mo.
+Internet Service: Fiber optic
+S1 .745/.747 .628/.648 .460/.514 .165/.311
+Device Protection: No internet service
+S2 .852/.868 .813/.811 .753/.727 .663/.577
+Pay: Credit card (automatic) S3 1.00/.967 1.00/.951 1.00/.924 .951/.864
+S4 .947/.961 .935/.941 .926/.909 .918/.836
+Device Protection: Yes
+Partner: Yes
+Multiple Lines: Yes
+Tech Support: Yes 1.0
+Online Backup: Yes
+Online Security: Yes 0.8
+Dependents: Yes
+Contract: One year 0.6
+Contract: Two year
+2×130×−141×0−1160×−110−1100 2×100 0.4
+Hazard ratio (log scale, 95% CI)
+0.2
+Fig.30. Forestplotofthe14strongestCoxeffects(hazardratio,logscale,
+with95%confidenceinterval). 0.0
+0 10 20 30 40 50 60 70
+Months since joining
+months) and S2 (86.8% versus 85.2%; 81.1% versus 81.3%).
+At 48 months the model is clearly off: for S1 it predicts
+31.1% retention against an observed 16.5%, and for S3 and
+S4 it predicts 86.4% and 83.6% against 95.1% and 91.8%.
+The model therefore over-estimates long-run retention for the
+risky segment S1 and under-estimates it for the other three
+deniater
+erahS
+Observed (KM) vs Cox-predicted retention
+S1 new fiber M2M (KM)
+S2 DSL M2M (KM)
+S3 long committed (KM)
+S4 no internet (KM)
+Cox model (segment mean)
+Fig.31. Observed(Kaplan–Meier,solid)versusCox-predicted(dashed,mean
+oversegmentmembers)retentionpersegment.
+segments.
+This is what one would expect if the proportional-hazards
+
+--- Page 21 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 21
+assumptiondoesnothold.TheSchoenfeld-residualtestrejects • Explore. “Where does churn vary?”: filters for contract,
+it (p < 0.05) for 11 of the 28 covariates, most strongly internet service, payment method and tenure range, with
+for Dependents (p = 0.00013), the two-year contract (p = every number and chart updating to the selected cus-
+0.00014),MultipleLines(p=0.00019),theone-yearcontract tomers, and a per-service comparison.
+(p = 0.00055) and Partner (p = 0.0018). This is consistent • Prediction (six tabs). Performance (test metrics, con-
+with hazard ratios that change with tenure, so that a single fusion matrix, ROC and precision–recall curves, cross-
+average coefficient cannot describe both early and late behav- validation table); Threshold and cost (threshold slider,
+ior. The Cox model remains useful for ranking (concordance retention value, success rate and contact cost, with pre-
+0.854) and for short horizons (6–12 months), where it is cision, recall and net benefit); Probabilities (reliability
+well calibrated, but its long-horizon predictions and its single diagram before and after calibration); What drives it
+hazard ratios should be interpreted as averages over time. (permutation importance); Score a customer (a form for
+Extensions such as time-varying coefficients, stratification by one customer that returns the raw score, the calibrated
+contract, or accelerated-failure-time and tree-based survival probability, the decision at 0.50 and the top TreeSHAP
+models are natural next steps (Section VIII-D). reasons); and Time to churn (Kaplan–Meier curves, haz-
+ard by tenure, Cox calibration and the customer’s pre-
+dicted chance of staying 6, 12, 24 and 36 more months).
+D. Integration: revenue at risk by segment
+• Segments. A choice between the two-stage (recom-
+Table XXIII and Fig. 32 combine the three analyses using mended) and single-stage segmentation, segment cards,
+the out-of-fold calibrated probabilities of all 7,043 customers theprincipal-componentmap,churnbysegment,andtabs
+(AUC 0.861). Averaged within each segment, the calibrated for profiles, the choice of k, the “how real are these
+probabilityagreeswiththeobservedchurnrate(S155.9%ver- segments” checks and the supervised risk rules.
+sus 56.7%, S2 25.2% versus 24.7%, S3 14.2% versus 13.7%, • Action center. “Who to contact first”: active customers
+S4 7.9% versus 7.4%), so the classifier and the segmentation ranked by calibrated churn probability, filterable by seg-
+tell a consistent story. Among the 5,174 active customers, the ment, contract and minimum probability, showing the
+classifierflags(rawscore≥0.50)79.4%ofthoseinS1,27.8% expected monthly revenue at risk (probability × monthly
+in S2, 14.1% in S3 and 5.7% in S4. charge) of the list, a Low/Medium/High risk label (High:
+Weighting by monthly charges changes the picture. The flagged and calibrated probability ≥ 50%; Medium:
+expected monthly revenue at risk among active customers is flagged with a lower probability; Low: not flagged), and
+$64.8 thousand. S1 holds $31.1 thousand (48.0%) although a CSV download of the full list.
+it contains only 15.8% of the active customers; S3 holds • Conclusions. “What to take away”: key findings, the
+$18.9 thousand (29.1%) because its customers pay $91.3 per choices made and what was tried, and cautions about
+month even though its churn rate is only 13.7%; S2 holds interpretation.
+$12.9 thousand (19.9%) and S4 only $1.9 thousand (3.0%).
+A sidebar control allows a different workbook with the same
+Thereforethepriorityorderbyrisk(S1,S2,S3,S4)isdifferent
+columnstobeuploaded;theleakageassertionandthecolumn
+from the priority order by value at risk (S1, S3, S2, S4): the
+checksrunagainonupload.Fitsarecachedsothateachmodel
+long-tenurecommittedsegmentdeservesaloyaltyprogramme,
+is trained once per session.
+because it is the second most valuable to protect, although it
+is not a high-risk group. Segment S1 combines the highest
+B. Design choices
+probability, the highest hazard in the first three months and
+The dashboard uses one colour palette and a small number
+thelargestshareofrevenueatrisk,andistheclearfirsttarget.
+ofcharttypessothatareadercancomparepages.Keyfigures
+are shown as tiles with a one-line explanation of what they
+E. Summary of results
+mean, and every chart has a plain-language takeaway. Each
+Table XXIV lists the main findings. pageandtabwasloadedinanautomatedheadlessbrowsertest
+without errors, and screenshots were inspected for truncated
+labels and overlapping legends. Fig. 33 and Fig. 34 show four
+VII. INTERACTIVEDECISIONDASHBOARD
+of the pages.
+The three analyses are delivered through a Streamlit ap-
+plication so that a retention manager can use them without
+VIII. DISCUSSION
+writing code. The design principle is that every page answers
+A. Key findings and recommended actions
+onequestionandthatthenumbersshownaretheonesreported
+in this paper. The three analyses point to the same customers, which
+increasesconfidenceinthefinding.Thecustomerwhoismost
+likely to leave is new (tenure at most a year), on a month-to-
+A. Pages and functions
+month contract, uses fiber optic internet, pays by electronic
+• Overview. “Churn at a glance”: headline indicators (cus- check, has no dependents and does not have online security
+tomers and active customers, churn rate, flagged cus- or tech support. Several measures independently identify this
+tomers, revenue at risk) recomputed from the workbook, profile: the single-field churn rates (Section IV), the XGBoost
+with the main findings. importances (Contract, Tenure, Dependents), the first leaf
+
+--- Page 22 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 22
+TABLEXXIII
+INTEGRATIONOFTHETHREEANALYSESBYTWO-STAGESEGMENT(OUT-OF-FOLDCALIBRATEDPROBABILITIES;REVENUEATRISK=PROBABILITY×
+MONTHLYCHARGE,ACTIVECUSTOMERSONLY)
+Segment Customers Active Meanprob.(all) Observedchurn Activeflagged Meancharge(active) Revenueatrisk Share
+S1NewfiberM2M 1889 817 55.9% 56.7% 79.4% $84.07 $31,105 48.0%
+S2DSLM2M 1701 1281 25.2% 24.7% 27.8% $52.01 $12,873 19.9%
+S3Longcommitted 1927 1663 14.2% 13.7% 14.1% $91.29 $18,861 29.1%
+S4Nointernet 1526 1413 7.9% 7.4% 5.7% $21.14 $1,949 3.0%
+Total 7043 5174 – 26.5% – – $64,788 100%
+50
+40
+30
+20
+10
+0
+S1 S2 S3 S4
+)%(
+ytilibaborp
+detarbilac
+naeM
+(a) Predicted vs observed
+Observed churn 80
+60
+40
+20
+0
+S1 S2 S3 S4
+)%(
+deggafl
+sremotsuc
+evitcA
+(b) Flagged at raw ≥ 0.50
+30
+25
+20
+15
+10
+5
+0
+S1 S2 S3 S4
+)htnom
+/ dnasuoht
+$(
+ksir
+ta euneveR
+(c) Expected monthly revenue at risk
+Fig. 32. Integration by segment: (a) mean calibrated probability versus observed churn; (b) share of active customers flagged at raw score ≥ 0.50; (c)
+expectedmonthlyrevenueatrisk.
+Fig.33. Dashboardscreenshots.Left:theOverviewpagewithheadlineindicators.Right:theSegmentspagewiththetwo-stagesegmentation,segmentcards
+andtheprincipal-componentmap.
+of the risk tree (67.0% churn), the two-stage segment S1 protective add-ons, which show the largest churn gaps
+(56.7%) and the Cox hazard ratios (two-year contract 0.21, in the EDA, and the move to longer contracts.
+fiber1.40,electroniccheck1.62).Basedonthis,andstrictlyas • S3, long-tenure committed (low risk, high value).
+hypothesestobetestedinacontrolledexperiment,wesuggest Loyalty and service-quality programmes rather than dis-
+the following actions per segment: counts;thissegmentholds29%ofrevenueatriskbecause
+• S1, new fiber month-to-month (highest risk and high- of its high charges.
+est revenue at risk). Concentrate retention effort in the • S4, no internet (lowest risk, low value). Low-cost,
+first90days,whenthehazardis3.0%permonth;offera automated communication.
+discountonaone-yearcontractandanauto-payincentive
+(electronic check is associated with the highest hazard); Theseassociationsdonotshowthataninterventionwillcause
+bundleonlinesecurityortechsupportinthefirstmonths. customers to stay; a campaign targeted by the model should
+• S2, DSL month-to-month (moderate risk). Promote be evaluated with a randomized control group.
+
+--- Page 23 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 23
+Fig.34. Dashboardscreenshots.Left:theTimetochurntabofthePredictionpage(Kaplan–Meiercurves,hazardbytenureandCoxcalibration).Right:the
+Actioncenter,whichranksactivecustomersbychurnprobabilityandreportstheirrevenueatrisk.
+TABLEXXIV engineering change the CV AUC by less than its fold-to-
+SUMMARYOFTHEMAINFINDINGS fold standard deviation; the learning curve is flat; and the
+model relies on three fields (Contract, Tenure, Dependents)
+Component Keyresult
+almost exclusively (Fig. 13). The practical conclusion is that
+Prediction XGBoost0.50:recall0.791,precision0.527, further accuracy will come from new information—usage,
+AUC0.854,AP0.672
+billing disputes, support contacts, network quality, competitor
+Baselines LR 0.849, tree 0.841, RF 0.853 test AUC:
+saturated activity—not from more elaborate algorithms. Calibration, in
+Calibration ECE0.126→0.026;Brier0.158→0.134;raw contrast,gavealargeandcheapimprovementintheusefulness
+0.50≈30%
+of the output, which suggests that applied churn work should
+Tuning,features Grid +0.0017, random search (100) +0.0026
+CVAUC;engineeredfeatures≤0.0008 spend more effort on the quality of the probabilities than on
+Thresholds Max-F1 gains ≤ 0.011 F1; max net benefit squeezing the last 0.002 of AUC.
+at0.23–0.29,about+10%
+Segmentation S1 new fiber M2M: 1889 customers, 56.7%
+churn,57.4%ofchurners D. Ethics, fairness and privacy
+Structure Tuned DBSCAN and HDBSCAN: only in-
+ternet vs no-internet; silhouettes 0.07–0.19 Churnmodelsprofileindividualsandtheresultingsegments
+insideinternet can lead to different treatment of customers. Three issues
+Survival Coxc-index0.854;hazard3.0%/monthinfirst
+deserve attention. First, the dataset includes Gender and
+3months
+Limitation PHviolatedfor11/28covariates;reasonsnot Senior Citizen.Genderhasnoassociationwithchurnin
+predictable thesedata,butseniorcitizenschurnat41.7%versus23.6%for
+Integration S1 holds 48% of $64.8k monthly revenue at
+others,soamodelcanflagthemmoreoften.Anydeployment
+risk
+shouldauditflagratesanderrorratesbysuchgroupsandavoid
+using the scores to reduce service or to apply worse terms;
+B. What improved the results and what did not: the improve- the intended use is to offer help or incentives, with a human
+ment ledger decision-maker.Second,probabilitiesshouldbecommunicated
+with their uncertainty: a calibrated 30% still means that seven
+Table XXV summarizes every change tried during the
+of ten such customers stay. Third, customer data are personal
+project, whether it helped, and by how much. We believe the
+data; the dashboard uses only fields needed for the analysis,
+list of what did not work is as informative as the list of what
+drops identifiers and location fields, and runs locally on an
+did.
+uploaded workbook, so no data are sent to a third party.
+C. Why model improvements are so small E. Limitations, threats to validity and future work
+Several lines of evidence agree that the supervised problem Internal validity. We controlled leakage by an explicit
+is close to its ceiling on these fields. The four model families exclusion list and assertion, by learning preprocessing, class
+are within 0.013 AUC (Table IV); tuning (a 36-configuration weightsandcalibrationfromtrainingdataonly,andbyjudging
+grid and a 100-configuration random search) and feature model variants with cross-validated AUC. The test set was
+
+--- Page 24 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 24
+TABLEXXV
+IMPROVEMENTLEDGER:TECHNIQUESTRIED,EFFECTANDDECISION
+Part Change Effect Decision
+Supervised Class weighting Recall 0.791 at 0.50 with precision 0.527 Kept
+(scale_pos_weight, per
+fold)
+Supervised Isotonic calibration on out-of-fold ECE 0.126 → 0.026; Brier 0.158 → 0.134; Kept (main gain)
+scores ranking unchanged
+Supervised Out-of-fold scoring of every cus- Honest probabilities for the whole base (AUC Kept
+tomer 0.861)
+Supervised Threshold sweep and net-benefit F plateau0.40–0.60;cost-basedoptimum0.26 Kept; default 0.50
+1
+view under assumed costs
+Supervised Logistic regression, tree, random Test AUC 0.849, 0.841, 0.853 vs 0.854 Baselines; XGBoost kept
+forest baselines
+Supervised 36-configuration hyperparameter Best +0.0017 CV AUC (noise level) Not adopted
+grid
+Supervised 100-configuration random search, Best+0.0026CVAUC;test+0.005(optimistic) Not adopted
+nine hyperparameters
+Supervised ThresholdschosenontrainingOOF F gain≤0.011;netbenefit+10%at0.23–0.29 Reported; 0.50 kept as
+1
+scores headline
+Supervised Five engineered features CV AUC change ≤0.0008 Not adopted
+Supervised Learning curve Flat beyond ≈4,000 customers Diagnosis: data-limited
+Supervised Churn-reason classifier Accuracy 0.30–0.32 vs 0.332 majority; AUC Dropped
+0.49–0.56
+Unsupervised Calinski–Harabasz on all rows (not 627 (sample) → 2,243 (all rows) Bug fixed
+a sample)
+Unsupervised Merging redundant “no service” Avoids counting one fact up to seven times Option; paper uses stan-
+categories dard encoding
+Unsupervised Stability by seed and bootstrap ARI 0.9995 and 0.988 Kept
+Unsupervised Two-stage segmentation Top segment 44.0% → 56.7% churn, 3,192 → Kept (default)
+1,889 customers
+Unsupervised DBSCAN tuned by k-distance and 36.9% noise at ε = 2 → 2 clusters, 0% noise Confirms internet / no-
+grid at ε=3 internet only
+Unsupervised k=2,...,5 inside internet group NMI with churn 0.066, 0.092, 0.092, 0.084 k=3 kept
+Unsupervised HDBSCAN structure test Only two clusters (internet / no internet) Kept; limits interpretation
+Unsupervised Rule baseline and supervised risk Rulesreach58.3%intopgroup;tree67.0%on Kept as comparison
+tree test
+Survival Kaplan–Meier and Cox Concordance0.854;peakhazard3.0%/monthin Added
+months 0–3
+Survival Proportional-hazards test Violated for 11/28 covariates Reported limitation
+used once per model. Even so, the test set has 374 churners, uplift modelling to move from who will leave to who can be
+so differences of one or two percentage points in recall or retained.(2)Survivalmodelswithouttheproportional-hazards
+precisionarewithinsamplingerror.Constructvalidity.Churn assumption: time-varying coefficients, stratified Cox models
+isdefinedasleavingwithinthelastmonthofthewindow;sur- by contract, accelerated failure time models, random survival
+vivalanalysistreatstenureasthedurationandactivecustomers forests,anddiscrete-timeboostedsurvival.(3)Acustomerlife-
+ascensored,whichassumesthatthesnapshotisrepresentative time value model, so that outreach can be ranked by expected
+and that censoring is unrelated to risk. Segments formed with profitratherthanexpectedrevenue.(4)Additionaldatasources
+tenure cannot be compared at early times by survival curves suchasusage,complaintsandnetworkquality.(5)Monitoring
+(Section VI-C3). External validity. The dataset is a curated for drift and periodic recalibration. (6) Fairness audits by
+public sample of 7,043 customers from one fictional operator, demographic group. (7) Mixed-type clustering methods (e.g.
+with one snapshot and no calendar information. Absolute K-Prototypes or Gower-distance clustering) and a check of
+numbers should not be transferred to a real operator, but the whether segments remain stable on a second period of data.
+method can be. Model assumptions. The Cox model violates
+proportional hazards for 11 of 28 covariates, and its long- IX. CONCLUSION
+horizon predictions are biased (Table XXII); calibration maps This paper presented a complete churn analytics study
+assumethatthescoredistributionisstableovertime.Business on the Telco dataset that combines supervised learning, un-
+assumptions. The net-benefit and revenue-at-risk calculations supervised segmentation and survival analysis, all evaluated
+ignore margins, discounting and the cost of the offer itself, with a common discipline against leakage and over-optimism,
+and the retention value, success rate and contact cost used for and delivered as an interactive dashboard. A class-weighted
+illustration are assumed. XGBoost classifier at threshold 0.50 finds 79.1% of churners
+Future work. (1) A randomized retention experiment or with an AUC of 0.854; its main improvement over a plain
+
+--- Page 25 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 25
+Algorithm 1 Out-of-fold isotonic calibration and scoring Algorithm 2 Two-stage customer segmentation
+Require: training data (X ,y ), test data X , folds K =5 Require: customer table D, number of clusters k =3
+tr tr te
+1: s oof ← zero vector of length |X tr | 1: D net ← customers with Internet Service ̸= “No”
+2: for each fold (I fit ,I val ) of stratified K-fold on training 2: M ← encode and standardize the features of D net (no
+data do churn column)
+3: w ←(numberofy =0)/(numberofy =1)iny tr [I fit ] 3: fit K-Means with k clusters (10 initializations) on M
+4: fit pipeline (preprocessing + XGBoost with 4: assign segment c ∈ {0,...,k −1} to each customer in
+scale_pos_weight=w) on I D
+fit net
+5: s oof [I val ]← predicted score on I val 5: assign segment k to every customer without internet
+6: end for 6: rank segment identifiers by churn rate so that S1 is the
+7: fit isotonic regression g on (s oof ,y tr ) highest-risk segment
+8: fit the final pipeline on all training data; s te ← its score 7: profileeachsegment:size,churnrate,lift,shareofchurn-
+on X ers, tenure, charges, contract and internet mix
+te
+9: return raw score s te , calibrated probability g(s te ), flag 8: return segment labels and profiles
+⊮[s ≥0.50]
+te
+Algorithm 3 Survival model evaluation
+classifier is probability calibration, which cuts the expected Require: customerswithdurationt =max(tenure ,0.5)and
+i i
+calibration error from 0.126 to 0.026 so that scores can event δ
+i
+be used as probabilities and summed into revenue at risk. 1: builddesignmatrix(one-hot,firstleveldropped;standard-
+Three baselines, a 36-configuration grid and five engineered ized monthly charges; no total charges)
+featuresshowthatthesupervisedproblemisclosetosaturated 2: split80/20,stratifiedonδ;fitpenalizedCoxmodelonthe
+on these fields. A two-stage segmentation isolates a stable, 80%
+interpretable segment of new fiber month-to-month customers 3: ranking: concordance index on the 20%
+(1,889 customers, 56.7% churn, 57.4% of churners), while a 4: 12-month AUC: among test customers with tenure ≥12
+density-based test and per-segment silhouettes show that the or churned earlier, AUC of 1−Sˆ(12 | x) for the event
+only truly separate structure is internet versus no internet, and “churn by month 12”
+a four-rule baseline performs about as well as clustering for 5: calibration:fiveequalgroupsbypredicted12-monthrisk;
+separating churn. The survival analysis shows that the churn comparemeanpredictionwiththeKaplan–Meierestimate
+hazard is highest in the first three months, quantifies retention in each group
+bycontract,andprovidesaCoxmodelwithconcordance0.854 6: refit on all customers for hazard ratios; test proportional
+thatiswellcalibratedat6–12monthsbutwhoseproportional- hazards with Schoenfeld residuals
+hazardsassumptionfailsforseveralcovariates.Combiningthe
+views, the segment of new fiber month-to-month customers
+carries 48% of the monthly revenue at risk, and the long-
+tenure committed segment, although low risk, is the second • Randomness: seed 42 for the split, cross-validation,
+most valuable to protect. We hope that the combination of models and clustering (seed 43 for the all-customer out-
+calibrated probabilities, explicit tests of whether segments are of-fold scoring, seed 42 for bootstraps).
+real, and honest negative results is useful as a template for • Split: stratified 80/20; five-fold stratified CV on the
+applied churn projects. training split; class weight recomputed per fold.
+• Software used for the reported results: Python 3.13,
+pandas 2.3, NumPy 2.5, SciPy 1.18, scikit-learn 1.9,
+APPENDIXA
+XGBoost 3.4, lifelines 0.30, Plotly 7.1, Streamlit 1.67,
+FEATUREDICTIONARY
+Matplotlib 3.11. HDBSCAN requires scikit-learn ≥1.3.
+Table XXVI lists every predictor, its values and its number
+• Model settings: XGBoost 300 trees, depth 3, learn-
+of one-hot columns. Identifiers, location fields and the four
+ing rate 0.05, minimum child weight 2, subsampling
+leakage columns are not used. 0.8, column sampling 0.8, scale_pos_weight=2.77;
+threshold0.50;isotoniccalibrationwithclippingto[0,1].
+APPENDIXB • Clustering settings: K-Means 10 initializations, k = 3;
+ALGORITHMS Ward linkage; DBSCAN ε = 2, m = 10; HDBSCAN
+minimum cluster size 100/200/400 on 10 principal com-
+APPENDIXC
+ponents; stability 10 seeds and 10 bootstrap resamples.
+FULLCOXMODEL
+• Survival settings: duration = tenure (minimum 0.5), L2
+APPENDIXD
+penalty 0.05, no total charges.
+REPRODUCIBILITYCHECKLIST
+• Tests run: every dashboard page and tab loaded without
+• Data: IBM Telco Customer Churn workbook, 7,043 exceptions in a headless browser; figures in this paper
+rows; identifiers, location and the four leakage columns were generated by scripts from the same code and saved
+excluded by an explicit list, asserted at import. as vector PDFs.
+
+--- Page 26 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 26
+TABLEXXVI
+FEATUREDICTIONARY(19PREDICTORS,43ONE-HOTCOLUMNSPLUS3NUMERIC)
+Field Values Columns Churn rate by value
+Gender Male, Female 2 no visible difference
+Senior Citizen Yes, No 2 41.7% / 23.6%
+Partner Yes, No 2 –
+Dependents Yes, No 2 6.5% / 32.6%
+Phone Service Yes, No 2 –
+Multiple Lines Yes, No, No phone service 3 –
+Internet Service DSL, Fiber optic, No 3 19.0% / 41.9% / 7.4%
+Online Security Yes, No, No internet service 3 14.6% (Yes) / 41.8% (No)
+Online Backup Yes, No, No internet service 3 21.5% (Yes) / 39.9% (No)
+Device Protection Yes, No, No internet service 3 22.5% (Yes) / 39.1% (No)
+Tech Support Yes, No, No internet service 3 15.2% (Yes) / 41.6% (No)
+Streaming TV Yes, No, No internet service 3 30.1% (Yes) / 33.5% (No)
+Streaming Movies Yes, No, No internet service 3 29.9% (Yes) / 33.7% (No)
+Contract Month-to-month, One year, Two year 3 42.7% / 11.3% / 2.8%
+Paperless Billing Yes, No 2 33.6% / 16.3%
+Payment Method Electronic check, Mailed check, Bank transfer (auto- 4 45.3%/19.1%/16.7%/15.2%
+matic), Credit card (automatic)
+Tenure Months integer, 0 to 72 numeric median 10 (churned), 38
+(stayed)
+Monthly Charges $18.25 to $118.75 numeric median $79.7 / $64.4
+Total Charges upto$8,684.80;blankfor11zero-tenurecustomers(set numeric median $703.6 / $1,679.5
+to 0)
+TABLEXXVII
+FULLCOXMODEL:HAZARDRATIOS(HR)FORALL28COVARIATES,FITTEDONALLCUSTOMERSWITHL2PENALTY0.05.HR<1MEANSLATER
+CHURN;p-VALUESFROMTHEPENALIZEDWALDTEST.
+Covariate HR p Covariate HR p
+Contract:Twoyear 0.207 ¡0.001 TechSupport:no-internet 0.832 0.129
+Contract:Oneyear 0.351 ¡0.001 StreamingTV:no-internet 0.832 0.129
+Dependents:Yes 0.468 ¡0.001 StreamingMovies:no-internet 0.832 0.129
+OnlineSecurity:Yes 0.556 ¡0.001 StreamingMovies:Yes 0.862 0.003
+OnlineBackup:Yes 0.579 ¡0.001 StreamingTV:Yes 0.924 0.117
+TechSupport:Yes 0.639 ¡0.001 Gender:Male 0.942 0.158
+MultipleLines:Yes 0.683 ¡0.001 SeniorCitizen:Yes 0.949 0.316
+Partner:Yes 0.685 ¡0.001 MultipleLines:Nophoneservice 0.958 0.753
+DeviceProtection:Yes 0.713 ¡0.001 Monthlycharges(standardized) 0.995 0.908
+Pay.:cardauto 0.819 0.003 PhoneService:Yes 1.044 0.753
+InternetService:No 0.832 0.129 PaperlessBilling:Yes 1.198 ¡0.001
+OnlineSecurity:no-internet 0.832 0.129 InternetService:Fiberoptic 1.397 ¡0.001
+OnlineBackup:no-internet 0.832 0.129 Pay.:mailedchk 1.466 ¡0.001
+DeviceProtection:no-internet 0.832 0.129 Pay.:e-check 1.621 ¡0.001
+APPENDIXE ARI / NAMgrIeement between two partitions / information
+GLOSSARY shared between a partition and churn.
+CensorAingcustomerwhohasnotyetchurned:thetruetimeto
+Churn Acustomerendingtherelationshipduringtheobser- churn is only known to exceed the observed tenure.
+vation window. HazardInstantaneous churn rate among customers still ac-
+Class wMeiuglhtitplier that makes errors on the minority class tive.
+(churners) count more during training. HazardMrautlitoiplicative effect of an attribute on the hazard;
+CalibraAtiognreement between predicted probabilities and ob- below 1 means later churn.
+served frequencies. ConcorSdhaanrceeoinfdceoxmparable customer pairs ranked in the
+Out-of-Afolpdrediction for a row made by a model that was correct order of churn time.
+trained without that row. RevenuCeaalitbrriastked churn probability times monthly charge,
+ThreshoSlcdore above which a customer is flagged (here 0.50 summed over active customers.
+on the raw score).
+Lift / gCaionncentration of churners among the highest-scored
+customers relative to random contact.
+REFERENCES
+SilhoueMtteeasure of how well a point fits its own cluster
+[1] F. F. Reichheld and W. E. Sasser, “Zero defections: Quality comes to
+compared with the nearest other cluster. services,”HarvardBusinessReview,vol.68,no.5,pp.105–111,1990.
+
+--- Page 27 ---
+CUSTOMERCHURNINTELLIGENCE:PREDICTION,SEGMENTATIONANDSURVIVALANALYSIS 27
+[2] J.Hadden,A.Tiwari,R.Roy,andD.Ruta,“Computerassistedcustomer [29] C.Hennig,“Cluster-wiseassessmentofclusterstability,”Computational
+churn management: State-of-the-art and future trends,” Computers & Statistics&DataAnalysis,vol.52,no.1,pp.258–271,2007.
+OperationsResearch,vol.34,no.10,pp.2902–2917,2007. [30] L.HubertandP.Arabie,“Comparingpartitions,”J.Classification,vol.2,
+[3] A.LemmensandC.Croux,“Baggingandboostingclassificationtreesto no.1,pp.193–218,1985.
+predictchurn,”JournalofMarketingResearch,vol.43,no.2,pp.276– [31] N.X.Vinh,J.Epps,andJ.Bailey,“Informationtheoreticmeasuresfor
+286,2006. clusterings comparison: Variants, properties, normalization and correc-
+[4] W. Verbeke, K. Dejaeger, D. Martens, J. Hur, and B. Baesens, “New tionforchance,”J.MachineLearningResearch,vol.11,pp.2837–2854,
+insightsintochurnpredictioninthetelecommunicationsector:Aprofit 2010.
+driven data mining approach,” European Journal of Operational Re- [32] E.L.KaplanandP.Meier,“Nonparametricestimationfromincomplete
+search,vol.218,no.1,pp.211–229,2012. observations,” J. American Statistical Association, vol. 53, no. 282,
+[5] A.Niculescu-MizilandR.Caruana,“Predictinggoodprobabilitieswith pp.457–481,1958.
+supervisedlearning,”inProc.22ndInt.Conf.MachineLearning,2005, [33] D. R. Cox, “Regression models and life-tables,” J. Royal Statistical
+pp.625–632. Society:SeriesB,vol.34,no.2,pp.187–220,1972.
+[6] C. Guo, G. Pleiss, Y. Sun, and K. Q. Weinberger, “On calibration of [34] D. Van den Poel and B. Larivie`re, “Customer attrition analysis for
+modern neural networks,” in Proc. 34th Int. Conf. Machine Learning, financialservicesusingproportionalhazardmodels,”EuropeanJournal
+2017,pp.1321–1330. ofOperationalResearch,vol.157,no.1,pp.196–217,2004.
+[7] T.ChenandC.Guestrin,“XGBoost:Ascalabletreeboostingsystem,” [35] D.Schoenfeld,“Partialresidualsfortheproportionalhazardsregression
+inProc.22ndACMSIGKDDInt.Conf.KnowledgeDiscoveryandData model,”Biometrika,vol.69,no.1,pp.239–241,1982.
+Mining,2016,pp.785–794. [36] P. M. Grambsch and T. M. Therneau, “Proportional hazards tests and
+[8] A.K.Ahmad,A.Jafar,andK.Aljoumaa,“Customerchurnprediction diagnostics based on weighted residuals,” Biometrika, vol. 81, no. 3,
+intelecomusingmachinelearninginbigdataplatform,”JournalofBig pp.515–526,1994.
+Data,vol.6,art.28,2019. [37] F. E. Harrell, R. M. Califf, D. B. Pryor, K. L. Lee, and R. A.
+[9] N. V. Chawla, K. W. Bowyer, L. O. Hall, and W. P. Kegelmeyer, Rosati,“Evaluatingtheyieldofmedicaltests,”JAMA,vol.247,no.18,
+“SMOTE: Synthetic minority over-sampling technique,” Journal of pp.2543–2546,1982.
+ArtificialIntelligenceResearch,vol.16,pp.321–357,2002. [38] L.Breiman,J.H.Friedman,R.A.Olshen,andC.J.Stone,Classification
+[10] H.HeandE.A.Garcia,“Learningfromimbalanceddata,”IEEETrans. andRegressionTrees.Belmont,CA:Wadsworth,1984.
+KnowledgeandDataEngineering,vol.21,no.9,pp.1263–1284,2009. [39] C. Davidson-Pilon, “lifelines: Survival analysis in Python,” Journal of
+[11] J. Davis and M. Goadrich, “The relationship between precision-recall OpenSourceSoftware,vol.4,no.40,p.1317,2019.
+and ROC curves,” in Proc. 23rd Int. Conf. Machine Learning, 2006, [40] F. Pedregosa et al., “Scikit-learn: Machine learning in Python,” J.
+pp.233–240. MachineLearningResearch,vol.12,pp.2825–2830,2011.
+[12] T.SaitoandM.Rehmsmeier,“Theprecision-recallplotismoreinforma- [41] IBM, “Telco customer churn,” IBM Cognos Analytics sample dataset,
+tivethantheROCplotwhenevaluatingbinaryclassifiersonimbalanced IBMBusinessAnalyticsCommunity.
+datasets,”PLOSONE,vol.10,no.3,e0118432,2015.
+[13] A.J.VickersandE.B.Elkin,“Decisioncurveanalysis:Anovelmethod
+for evaluating prediction models,” Medical Decision Making, vol. 26,
+no.6,pp.565–574,2006.
+[14] J.Platt,“Probabilisticoutputsforsupportvectormachinesandcompar-
+isonstoregularizedlikelihoodmethods,”inAdvancesinLargeMargin
+Classifiers.MITPress,1999,pp.61–74.
+[15] B.ZadroznyandC.Elkan,“Transformingclassifierscoresintoaccurate
+multiclassprobabilityestimates,”inProc.8thACMSIGKDDInt.Conf.
+KnowledgeDiscoveryandDataMining,2002,pp.694–699.
+[16] R. E. Barlow, D. J. Bartholomew, J. M. Bremner, and H. D. Brunk,
+StatisticalInferenceUnderOrderRestrictions.NewYork:Wiley,1972.
+[17] L.Breiman,“Randomforests,”MachineLearning,vol.45,no.1,pp.5–
+32,2001.
+[18] S.M.Lundbergetal.,“Fromlocalexplanationstoglobalunderstanding
+with explainable AI for trees,” Nature Machine Intelligence, vol. 2,
+pp.56–67,2020.
+[19] S.M.LundbergandS.-I.Lee,“Aunifiedapproachtointerpretingmodel
+predictions,”inAdvancesinNeuralInformationProcessingSystems30,
+2017,pp.4765–4774.
+[20] S. P. Lloyd, “Least squares quantization in PCM,” IEEE Trans. Infor-
+mationTheory,vol.28,no.2,pp.129–137,1982.
+[21] J. MacQueen, “Some methods for classification and analysis of multi-
+variateobservations,”inProc.5thBerkeleySymp.MathematicalStatis-
+ticsandProbability,vol.1,1967,pp.281–297.
+[22] J.H.Ward,“Hierarchicalgroupingtooptimizeanobjectivefunction,”J.
+AmericanStatisticalAssociation,vol.58,no.301,pp.236–244,1963.
+[23] M.Ester,H.-P.Kriegel,J.Sander,andX.Xu,“Adensity-basedalgorithm
+fordiscoveringclustersinlargespatialdatabaseswithnoise,”inProc.
+2ndInt.Conf.KnowledgeDiscoveryandDataMining,1996,pp.226–
+231.
+[24] R. J. G. B. Campello, D. Moulavi, and J. Sander, “Density-based
+clustering based on hierarchical density estimates,” in Advances in
+KnowledgeDiscoveryandDataMining(PAKDD),2013,pp.160–172.
+[25] L. McInnes, J. Healy, and S. Astels, “hdbscan: Hierarchical density
+based clustering,” Journal of Open Source Software, vol. 2, no. 11,
+p.205,2017.
+[26] P.J.Rousseeuw,“Silhouettes:Agraphicalaidtotheinterpretationand
+validationofclusteranalysis,”J.ComputationalandAppliedMathemat-
+ics,vol.20,pp.53–65,1987.
+[27] D.L.DaviesandD.W.Bouldin,“Aclusterseparationmeasure,”IEEE
+Trans. Pattern Analysis and Machine Intelligence, vol. PAMI-1, no. 2,
+pp.224–227,1979.
+[28] T. Calin´ski and J. Harabasz, “A dendrite method for cluster analysis,”
+CommunicationsinStatistics,vol.3,no.1,pp.1–27,1974.

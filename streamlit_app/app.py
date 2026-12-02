@@ -7,9 +7,9 @@ import streamlit as st
 from sklearn.cluster import KMeans
 
 from src.clustering import (
-    compare_segmentations, dendrogram_data, fit_clustering, fit_two_stage,
-    natural_structure, pca_map, prepare_matrix, rule_labels, rule_table,
-    silhouette_by_label,
+    compare_segmentations, dbscan_tuning, dendrogram_data, fit_clustering,
+    fit_two_stage, k_comparison_internet, k_distance_curves, natural_structure,
+    pca_map, prepare_matrix, rule_labels, rule_table, silhouette_by_label,
 )
 from src.data import (
     CATEGORICAL_FEATURES, FEATURES, NUMERIC_FEATURES, TARGET,
@@ -17,7 +17,8 @@ from src.data import (
 )
 from src.models import (
     explain_customer, fit_xgboost, gain_curve, metrics_at_threshold,
-    score_all_customers, threshold_table,
+    optimise_thresholds_for_models, score_all_customers, threshold_score_sets,
+    threshold_table,
 )
 from src.risk_segments import fit_risk_tree
 from src.survival import customer_curve, fit_survival, hazard_by_tenure, kaplan_meier
@@ -54,10 +55,12 @@ def get_models(data):
 
 
 @st.cache_resource(show_spinner="Clustering all customers…")
-def get_clusters(data, k, eps, min_samples, collapse_redundant, extended_checks):
+def get_clusters(data, k, eps, min_samples, collapse_redundant, extended_checks,
+                 include_tuned_dbscan=False):
     return fit_clustering(
         data, k, eps, min_samples, collapse_redundant=collapse_redundant,
         include_k_sweep=extended_checks, include_stability=extended_checks,
+        include_tuned_dbscan=include_tuned_dbscan,
     )
 
 
@@ -68,6 +71,26 @@ def get_two_stage(data, k, collapse_redundant, extended_checks):
         include_k_sweep=extended_checks,
         include_stability=extended_checks,
     )
+
+
+@st.cache_data(show_spinner="Tuning DBSCAN settings…")
+def get_dbscan_tuning(data):
+    return dbscan_tuning(data)
+
+
+@st.cache_data(show_spinner="Calculating nearest-neighbour distances…")
+def get_k_distance_curves(data):
+    return k_distance_curves(prepare_matrix(data))
+
+
+@st.cache_data(show_spinner="Comparing k choices for internet customers…")
+def get_internet_k_comparison(data):
+    return k_comparison_internet(data, range(2, 6))
+
+
+@st.cache_resource(show_spinner="Generating threshold scores for four models…")
+def get_threshold_scores(data):
+    return threshold_score_sets(data, get_models(data))
 
 
 @st.cache_data(show_spinner="Checking for natural groups…")
@@ -411,6 +434,33 @@ def render_prediction(data, scored):
         value = a.number_input("Value of keeping one customer ($)", 0, 10000, 500, 50)
         cost = b.number_input("Cost of contacting one customer ($)", 0, 1000, 20, 5)
         success = c.slider("Chance a contacted churner is saved", 0.05, 1.0, 0.30, 0.05)
+        score_sets = get_threshold_scores(data)
+        model_thresholds = optimise_thresholds_for_models(
+            score_sets, value=value, success=success, cost=cost
+        )
+        xgb_thresholds = model_thresholds.loc[model_thresholds["Model"].eq("XGBoost")].set_index(
+            "Selection objective"
+        )
+        control, f1_col, benefit_col = st.columns([1.5, 1, 1])
+        inspect_threshold = control.slider(
+            "Threshold to inspect", 0.05, 0.95, FLAG, 0.01, key="threshold_inspect"
+        )
+        f1_col.metric("XGBoost max-F1 threshold", f"{xgb_thresholds.loc['Max F1', 'Threshold']:.2f}")
+        benefit_col.metric("XGBoost max-net-benefit threshold",
+                           f"{xgb_thresholds.loc['Max net benefit', 'Threshold']:.2f}")
+        st.caption("Each threshold is selected using that model’s training out-of-fold scores only. "
+                   "The table evaluates the chosen thresholds on the held-out test set.")
+        inspected = metrics_at_threshold(
+            result["y_test"], result["test_probabilities"], inspect_threshold
+        )
+        st.caption(f"XGBoost at the slider threshold {inspect_threshold:.2f}: test precision "
+                   f"{inspected['Churn precision']:.3f}, recall {inspected['Churn recall']:.3f}, "
+                   f"F1 {inspected['Churn F1']:.3f}.")
+        table(model_thresholds.style.format({
+            "Threshold": "{:.2f}", "Test precision": "{:.3f}",
+            "Test recall": "{:.3f}", "Test F1": "{:.3f}",
+            "Test flagged": "{:,.0f}", "Test net benefit": "${:,.0f}",
+        }), hide_index=True)
         tt = threshold_table(result["y_train"], result["oof_train_scores"],
                              retention_value=value, contact_cost=cost, success_rate=success)
         tt["Net benefit per 1,000"] = tt["Net benefit"] / len(result["y_train"]) * 1000
@@ -700,6 +750,58 @@ def render_how_real(data, labels, names, current_name):
             "groups are universal customer types."
         )
 
+    st.markdown("**DBSCAN parameter sensitivity**")
+    run_density_sweep = st.checkbox(
+        "Run DBSCAN eps/min_samples sweep and k-distance chart", value=False,
+        help="This exploratory calculation fits DBSCAN over several parameter settings. "
+             "It is cached after the first run.", key="run_dbscan_tuning",
+    )
+    if run_density_sweep:
+        tuning = get_dbscan_tuning(data)
+        st.markdown("DBSCAN tuning results")
+        table(tuning.style.format({
+            "eps": "{:.1f}", "Noise (%)": "{:.1f}",
+            "Silhouette (non-noise sample)": "{:.3f}",
+        }), hide_index=True)
+        st.caption("Silhouette uses up to 3,000 non-noise customers (seed 42). Noise is excluded; "
+                   "scores are undefined when fewer than two non-noise groups remain.")
+        distance_curves, knees = get_k_distance_curves(data)
+        distance_fig = go.Figure()
+        for k in [5, 10, 20, 50]:
+            column = f"distance_{k}"
+            distance_fig.add_trace(go.Scatter(
+                x=distance_curves["Rank"], y=distance_curves[column],
+                mode="lines", name=f"k={k}",
+            ))
+            rank = int(knees.loc[k, "knee_rank"])
+            distance_fig.add_trace(go.Scatter(
+                x=[rank], y=[knees.loc[k, "knee_distance"]], mode="markers",
+                name=f"k={k} knee", showlegend=False,
+                marker=dict(size=8, symbol="diamond"),
+            ))
+        distance_fig.update_layout(
+            title="Sorted k-th-neighbour distances with estimated knees",
+            xaxis_title="Customers sorted by distance", yaxis_title="Euclidean distance",
+            height=450,
+        )
+        show(distance_fig, key="dbscan_kdistance")
+        table(knees.style.format({"knee_rank": "{:,.0f}", "knee_distance": "{:.3f}"}))
+        st.caption("The knee is a geometric estimate to guide exploration, not an automatic "
+                   "guarantee of the best DBSCAN eps value.")
+
+    st.markdown("**K-Means choices within the internet-customer group**")
+    internet_k = get_internet_k_comparison(data)
+    table(internet_k.style.format({
+        "Silhouette": "{:.3f}", "Davies-Bouldin": "{:.3f}",
+        "NMI with churn": "{:.3f}", "Top-segment churn (%)": "{:.1f}",
+        "Lowest churn (%)": "{:.1f}",
+        "Top-segment share of churners (%)": "{:.1f}",
+        "Smallest segment size": "{:,.0f}",
+    }))
+    st.caption("Churn is used only after fitting to describe the highest- and lowest-churn "
+               "segments and calculate NMI. Select k using structure, interpretability and "
+               "segment size together; churn separation is not a clustering input.")
+
     st.markdown("**2. How separated is each displayed segment?**")
     quality = get_label_quality(data, labels)
     quality_table = pd.DataFrame({
@@ -819,6 +921,7 @@ def render_segments(data, scored):
              "Single-stage runs K-Means, Ward and DBSCAN across all customers.",
     )
     two_stage = approach.startswith("Two-stage")
+    include_tuned_dbscan = False
     with st.expander("Segmentation settings"):
         a, b, c = st.columns(3)
         k = a.slider("K-Means groups", 2, 6 if two_stage else 8, 3)
@@ -831,6 +934,11 @@ def render_segments(data, scored):
             d, e = st.columns(2)
             eps = d.slider("DBSCAN eps", 0.5, 3.0, 2.0, 0.1)
             min_samples = e.slider("DBSCAN min_samples", 3, 30, 10)
+            include_tuned_dbscan = st.checkbox(
+                "Include tuned comparison (eps=3.0)", value=False,
+                help="Adds a second DBSCAN run at eps=3.0 with the selected min_samples. "
+                     "The default comparison remains eps=2.0, min_samples=10.",
+            )
     if two_stage:
         result = get_two_stage(data, k, collapse, extended)
         labels = result["labels"]
@@ -845,7 +953,8 @@ def render_segments(data, scored):
         counts[2].metric("Customers without internet", f"{len(data) - result['internet_customers']:,}")
         st.caption("The total includes one no-internet group plus the selected number of K-Means groups among internet customers.")
     else:
-        result = get_clusters(data, k, eps, min_samples, collapse, extended)
+        result = get_clusters(data, k, eps, min_samples, collapse, extended,
+                              include_tuned_dbscan)
         labels = result["kmeans_labels"]
         profile, contracts, internet = result["kmeans_profile"]
         map_coords, map_variance = result["pca_2d"], result["pca_variance"]
@@ -1077,6 +1186,7 @@ def render_segments(data, scored):
         show(fig, key="sg_dendro")
         st.caption("Tall vertical jumps mark groups that are relatively different from each other.")
       with tab["DBSCAN"]:
+        st.markdown(f"**Untuned comparison · eps={eps:.1f}, min_samples={min_samples}**")
         a, b, c = st.columns(3)
         a.metric("Clusters found", result["dbscan_cluster_count"])
         b.metric("Noise customers", f"{result['dbscan_noise_count']:,}")
@@ -1088,6 +1198,12 @@ def render_segments(data, scored):
         note("Noise means the customer is not in a dense group at these settings. Because one-hot data "
              "has stepped distances, DBSCAN labels a large share of customers as noise here, and its "
              "scores cover only the rest, so they are not directly comparable with K-Means or Ward.")
+        if result["dbscan_tuned_profile"] is not None:
+            st.markdown(f"**Tuned comparison · eps=3.0, min_samples={min_samples}**")
+            tuned_a, tuned_b = st.columns(2)
+            tuned_a.metric("Clusters found", result["dbscan_tuned_cluster_count"])
+            tuned_b.metric("Noise customers", f"{result['dbscan_tuned_noise_count']:,}")
+            table(format_profile(result["dbscan_tuned_profile"][0]))
     with tab["How real are these segments?"]:
         render_how_real(data, labels, profile["Segment"].to_dict(), current_name)
     with tab["Risk segments (supervised)"]:

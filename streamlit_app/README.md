@@ -12,6 +12,9 @@ reference materials and are not modified by the app.
 - XGBoost evaluation on a reproducible stratified 80/20 split, five-fold
   training-only cross-validation, threshold/cost exploration, probability
   calibration, gain curve, and permutation importance.
+- Training-only out-of-fold F1-optimal and net-benefit-optimal threshold selection
+  for Logistic Regression, Decision Tree, Random Forest, and XGBoost, evaluated
+  on the same held-out test split.
 - Customer prediction form with calibrated probability and per-customer
   explanation.
 - Survival analysis with Kaplan–Meier retention curves, a Cox proportional-
@@ -30,6 +33,9 @@ reference materials and are not modified by the app.
 - A segment-structure check using HDBSCAN, silhouette by displayed segment,
   and comparison with simple customer rules. HDBSCAN is available in
   scikit-learn 1.3 and newer; the project requirements install a newer version.
+- Optional DBSCAN tuning sweep and k-distance/knee chart, plus a fixed eps=3.0
+  tuned comparison against the default eps=2.0 run. Internet-customer K-Means
+  choices k=2–5 are summarized with geometry, size, and post-hoc churn metrics.
 - A separate shallow decision tree that creates supervised risk groups and
   reports churn rates on held-out test customers. It is clearly distinguished
   from unsupervised customer segmentation.
@@ -79,6 +85,18 @@ Install dependencies and launch:
     python -m pip install -r requirements.txt
     streamlit run app.py
 
+If an existing Windows virtual environment still has scikit-learn 1.9.1 and
+reports that Application Control blocked `_middle_term_computer`, reinstall the
+tested project version and verify the import before launching:
+
+    python -m pip install --force-reinstall --no-deps scikit-learn==1.8.0
+    python -c "from sklearn.cluster import KMeans; import sklearn; print(sklearn.__version__)"
+    streamlit run app.py
+
+Run the regression checks for the original headline results and segment sizes:
+
+    python -m unittest discover -s tests -v
+
 The application opens in your browser. Model fitting, out-of-fold scoring, and
 hierarchical clustering can take a little time on their first use; the results
 are cached for later interactions.
@@ -124,3 +142,17 @@ unsupervised customer typing.
 
 Cluster patterns, model explanations, and churn rates are descriptive
 associations and do not prove causation.
+
+The Segments → “How real are these segments?” check reports DBSCAN silhouette
+only for up to 3,000 sampled non-noise rows; the eps/min_samples sweep is
+optional and cached. Its k-distance knees guide exploration and do not guarantee
+an optimal DBSCAN setting. Thresholds for the four supervised candidates are
+chosen on their own training out-of-fold scores, then reported on the held-out
+test set. Set the illustrative retention value, save rate, and contact cost to
+real operational estimates before using net benefit for a decision.
+
+An optional randomized XGBoost search is available in `src.models.random_search_xgb`.
+It evaluates parameter samples using five-fold training AUC and recomputes the
+positive-class weight from each fold's fit portion. Call it only with training
+data; it is intentionally not run as part of the app's default fit, so the
+existing XGBoost test metrics and runtime remain unchanged.

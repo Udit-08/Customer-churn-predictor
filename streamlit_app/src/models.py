@@ -1,8 +1,11 @@
 import numpy as np
 import pandas as pd
+from scipy.stats import loguniform, randint, uniform
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.inspection import permutation_importance
+from sklearn.linear_model import LogisticRegression
 from sklearn.isotonic import IsotonicRegression
 from sklearn.metrics import (
     accuracy_score, brier_score_loss, confusion_matrix, f1_score,
@@ -11,6 +14,8 @@ from sklearn.metrics import (
 from sklearn.model_selection import StratifiedKFold, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.tree import DecisionTreeClassifier
+from sklearn.model_selection import ParameterSampler
 from xgboost import DMatrix, XGBClassifier
 
 from .data import CATEGORICAL_FEATURES, FEATURES, NUMERIC_FEATURES, TARGET
@@ -59,6 +64,59 @@ def metrics_at_threshold(y_true, probabilities, threshold=0.5):
     }
 
 
+def optimise_thresholds(oof_scores, y_train, test_scores, y_test, value=500,
+                       success=0.30, cost=20,
+                       grid=np.arange(0.05, 0.951, 0.01)):
+    """Select F1 and net-benefit thresholds on training OOF scores only.
+
+    The returned two-row DataFrame reports the selected threshold and its
+    precision, recall, F1, flagged count, and net benefit on the untouched test
+    scores. Net benefit is estimated as true positives * success * value minus
+    all flagged contacts * cost; value/success/cost are user-supplied assumptions.
+    """
+    oof_scores = np.asarray(oof_scores, dtype=float)
+    y_train = np.asarray(y_train, dtype=int)
+    test_scores = np.asarray(test_scores, dtype=float)
+    y_test = np.asarray(y_test, dtype=int)
+    if len(oof_scores) != len(y_train) or len(test_scores) != len(y_test):
+        raise ValueError("Scores and labels must have matching lengths.")
+    if not len(oof_scores) or not len(test_scores):
+        raise ValueError("Training and test score arrays must not be empty.")
+    thresholds = np.asarray(grid, dtype=float)
+    if not len(thresholds) or np.any((thresholds < 0) | (thresholds > 1)):
+        raise ValueError("grid must contain thresholds between 0 and 1.")
+
+    train_rows = []
+    for threshold in thresholds:
+        flagged = oof_scores >= threshold
+        tp = int(np.sum(flagged & (y_train == 1)))
+        n_flagged = int(flagged.sum())
+        train_rows.append({
+            "Threshold": float(threshold),
+            "F1": f1_score(y_train, flagged, zero_division=0),
+            "Net benefit": tp * success * value - n_flagged * cost,
+        })
+    train_grid = pd.DataFrame(train_rows)
+    selected = {
+        "Max F1": float(train_grid.loc[train_grid["F1"].idxmax(), "Threshold"]),
+        "Max net benefit": float(train_grid.loc[train_grid["Net benefit"].idxmax(), "Threshold"]),
+    }
+    rows = []
+    for objective, threshold in selected.items():
+        predicted = test_scores >= threshold
+        tp = int(np.sum(predicted & (y_test == 1)))
+        rows.append({
+            "Selection objective": objective,
+            "Threshold": threshold,
+            "Test precision": precision_score(y_test, predicted, zero_division=0),
+            "Test recall": recall_score(y_test, predicted, zero_division=0),
+            "Test F1": f1_score(y_test, predicted, zero_division=0),
+            "Test flagged": int(predicted.sum()),
+            "Test net benefit": tp * success * value - int(predicted.sum()) * cost,
+        })
+    return pd.DataFrame(rows).set_index("Selection objective")
+
+
 def fit_xgboost(data):
     X = data[FEATURES].copy()
     y = data[TARGET].astype(int)
@@ -96,6 +154,9 @@ def fit_xgboost(data):
     model.fit(X_train, y_train)
     probabilities = model.predict_proba(X_test)[:, 1]
     test_metrics = metrics_at_threshold(y_test, probabilities, 0.5)
+    xgb_thresholds = optimise_thresholds(
+        oof_train, y_train.to_numpy(), probabilities, y_test.to_numpy()
+    )
     baseline_brier = brier_score_loss(
         y_test, np.full(len(y_test), y_train.mean())
     )
@@ -136,6 +197,7 @@ def fit_xgboost(data):
         },
         "test_metrics": test_metrics,
         "test_probabilities": probabilities,
+        "threshold_optimization": xgb_thresholds,
         "y_test": y_test,
         "cv_folds": cv_folds,
         "cv_summary": cv_summary,
@@ -150,6 +212,138 @@ def fit_xgboost(data):
 # --------------------------------------------------------------------------- #
 # Calibration, thresholds, gain, scoring and explanations
 # --------------------------------------------------------------------------- #
+def threshold_score_sets(data, xgb_result):
+    """Produce training-OOF and held-out scores for four threshold candidates.
+
+    Logistic Regression, the depth-three Decision Tree, Random Forest and the
+    existing XGBoost model use the same stratified 80/20 split and the same five
+    training folds. This is a threshold comparison; it does not replace or
+    modify the app's 0.50 headline model metrics.
+    """
+    X = data[FEATURES].copy()
+    X["Total Charges"] = pd.to_numeric(X["Total Charges"], errors="coerce")
+    y = data[TARGET].astype(int)
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.20, random_state=SEED, stratify=y
+    )
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
+    estimators = {
+        "Logistic Regression": LogisticRegression(
+            max_iter=1000, class_weight="balanced", random_state=SEED
+        ),
+        "Decision Tree": DecisionTreeClassifier(
+            max_depth=3, min_samples_leaf=200, class_weight="balanced", random_state=SEED
+        ),
+        "Random Forest": RandomForestClassifier(
+            n_estimators=300, class_weight="balanced_subsample", random_state=SEED,
+            n_jobs=-1,
+        ),
+    }
+    scores = {
+        "XGBoost": {
+            "oof": np.asarray(xgb_result["oof_train_scores"]),
+            "test": np.asarray(xgb_result["test_probabilities"]),
+        }
+    }
+    for name, estimator in estimators.items():
+        oof = np.zeros(len(X_train), dtype=float)
+        for fit_idx, val_idx in cv.split(X_train, y_train):
+            pipeline = Pipeline([
+                ("prep", make_preprocessor()),
+                ("model", estimator.__class__(**estimator.get_params())),
+            ])
+            pipeline.fit(X_train.iloc[fit_idx], y_train.iloc[fit_idx])
+            oof[val_idx] = pipeline.predict_proba(X_train.iloc[val_idx])[:, 1]
+        full_model = Pipeline([
+            ("prep", make_preprocessor()),
+            ("model", estimator),
+        ]).fit(X_train, y_train)
+        scores[name] = {
+            "oof": oof,
+            "test": full_model.predict_proba(X_test)[:, 1],
+        }
+    return {"scores": scores, "y_train": y_train.to_numpy(), "y_test": y_test.to_numpy()}
+
+
+def optimise_thresholds_for_models(score_sets, value=500, success=0.30, cost=20,
+                                   grid=np.arange(0.05, 0.951, 0.01)):
+    """Apply ``optimise_thresholds`` to each model's OOF and test score arrays."""
+    results = []
+    for model_name, scores in score_sets["scores"].items():
+        summary = optimise_thresholds(
+            scores["oof"], score_sets["y_train"], scores["test"], score_sets["y_test"],
+            value=value, success=success, cost=cost, grid=grid,
+        ).reset_index()
+        summary.insert(0, "Model", model_name)
+        results.append(summary)
+    return pd.concat(results, ignore_index=True)
+
+
+def random_search_xgb(X_train, y_train, n_iter=100, seed=2026):
+    """Tune XGBoost using 5-fold CV AUC and fold-specific positive weights.
+
+    Returns a dictionary containing the best sampled settings, their mean CV
+    AUC, all trial scores, and a best estimator refitted on all supplied
+    training rows. No test set should be passed to this function.
+    """
+    if int(n_iter) < 1:
+        raise ValueError("n_iter must be at least 1")
+    X_train = X_train.copy()
+    y_train = pd.Series(y_train, index=X_train.index).astype(int)
+    X_train["Total Charges"] = pd.to_numeric(X_train["Total Charges"], errors="coerce")
+    distributions = {
+        "max_depth": randint(2, 7),
+        "learning_rate": loguniform(0.01, 0.2),
+        "n_estimators": randint(100, 801),
+        "min_child_weight": randint(1, 11),
+        "subsample": uniform(0.5, 0.5),
+        "colsample_bytree": uniform(0.4, 0.6),
+        "gamma": uniform(0, 5),
+        "reg_alpha": loguniform(0.001, 10),
+        "reg_lambda": loguniform(0.1, 20),
+    }
+    candidates = list(ParameterSampler(distributions, n_iter=n_iter, random_state=seed))
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEED)
+    trials = []
+    for trial, params in enumerate(candidates, start=1):
+        fold_aucs = []
+        for fit_idx, val_idx in cv.split(X_train, y_train):
+            y_fit = y_train.iloc[fit_idx]
+            pos_weight = float((y_fit == 0).sum() / max((y_fit == 1).sum(), 1))
+            model = Pipeline([
+                ("prep", make_preprocessor()),
+                ("model", XGBClassifier(
+                    **params, scale_pos_weight=pos_weight, eval_metric="auc",
+                    random_state=SEED, n_jobs=-1,
+                )),
+            ])
+            model.fit(X_train.iloc[fit_idx], y_fit)
+            scores = model.predict_proba(X_train.iloc[val_idx])[:, 1]
+            fold_aucs.append(roc_auc_score(y_train.iloc[val_idx], scores))
+        trials.append({
+            "Trial": trial,
+            "Mean CV AUC": float(np.mean(fold_aucs)),
+            "Std CV AUC": float(np.std(fold_aucs, ddof=1)),
+            **params,
+        })
+    results = pd.DataFrame(trials).sort_values("Mean CV AUC", ascending=False).reset_index(drop=True)
+    best_params = {key: results.loc[0, key] for key in distributions}
+    full_weight = float((y_train == 0).sum() / max((y_train == 1).sum(), 1))
+    best_estimator = Pipeline([
+        ("prep", make_preprocessor()),
+        ("model", XGBClassifier(
+            **best_params, scale_pos_weight=full_weight, eval_metric="auc",
+            random_state=SEED, n_jobs=-1,
+        )),
+    ]).fit(X_train, y_train)
+    return {
+        "best_params": best_params,
+        "best_cv_auc": float(results.loc[0, "Mean CV AUC"]),
+        "results": results,
+        "best_estimator": best_estimator,
+    }
+
+
 def calibration_points(y_true, scores, bins=10):
     """Mean predicted vs observed churn rate in equal-sized score bins."""
     frame = pd.DataFrame({"y": np.asarray(y_true), "p": np.asarray(scores)})

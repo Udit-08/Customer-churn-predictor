@@ -1,7 +1,9 @@
+import os
 import numpy as np
 import pandas as pd
 from scipy.cluster.hierarchy import dendrogram
 from scipy.optimize import linear_sum_assignment
+from sklearn.neighbors import NearestNeighbors
 from sklearn.cluster import AgglomerativeClustering, DBSCAN, KMeans
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
@@ -21,7 +23,9 @@ ADDON_SERVICES = [
     "Tech Support", "Streaming TV", "Streaming Movies",
 ]
 # Silhouette is estimated from a reproducible sample to keep interactive use fast.
-SILHOUETTE_SAMPLE_LIMIT = 2_000
+SILHOUETTE_SAMPLE_LIMIT = int(os.getenv("TELCO_SILHOUETTE_SAMPLE_LIMIT", "2000"))
+if SILHOUETTE_SAMPLE_LIMIT < 1:
+    raise ValueError("TELCO_SILHOUETTE_SAMPLE_LIMIT must be at least 1")
 
 
 # --------------------------------------------------------------------------- #
@@ -65,20 +69,26 @@ def prepare_matrix(data, collapse_redundant=False):
 # --------------------------------------------------------------------------- #
 # Scores
 # --------------------------------------------------------------------------- #
-def _internal_metrics(matrix, labels):
-    """Silhouette, Davies-Bouldin and Calinski-Harabasz on ALL rows.
+def _internal_metrics(matrix, labels, silhouette_sample_limit=None):
+    """Return clustering metrics; silhouette may be sampled, DB and CH use all rows.
 
     Calinski-Harabasz grows with the number of rows, so it is never computed on
-    a sample (a 2,000-row sample reports about 627 where the full data gives
-    about 2,243). Only silhouette is sampled, and only above a size limit.
+    a sample. Silhouette is sampled reproducibly when the row count exceeds
+    ``silhouette_sample_limit`` (default: configurable
+    ``SILHOUETTE_SAMPLE_LIMIT``); Davies-Bouldin and Calinski-Harabasz always
+    use all rows.
     """
+    sample_limit = (SILHOUETTE_SAMPLE_LIMIT if silhouette_sample_limit is None
+                    else int(silhouette_sample_limit))
+    if sample_limit < 1:
+        raise ValueError("silhouette_sample_limit must be at least 1")
     if len(np.unique(labels)) < 2:
         return {"Silhouette": np.nan, "Davies-Bouldin": np.nan,
                 "Calinski-Harabasz": np.nan}
     sil_matrix, sil_labels = matrix, labels
-    if len(labels) > SILHOUETTE_SAMPLE_LIMIT:
+    if len(labels) > sample_limit:
         rng = np.random.RandomState(SEED)
-        chosen = rng.choice(len(labels), SILHOUETTE_SAMPLE_LIMIT, replace=False)
+        chosen = rng.choice(len(labels), sample_limit, replace=False)
         sil_matrix, sil_labels = matrix[chosen], labels[chosen]
     silhouette = (silhouette_score(sil_matrix, sil_labels)
                   if len(np.unique(sil_labels)) > 1 else np.nan)
@@ -89,12 +99,12 @@ def _internal_metrics(matrix, labels):
     }
 
 
-def k_selection(matrix, ks=range(2, 9)):
+def k_selection(matrix, ks=range(2, 9), silhouette_sample_limit=None):
     """Score K-Means for several k so the choice of k is shown, not assumed."""
     rows = []
     for k in ks:
         model = KMeans(n_clusters=k, n_init=10, random_state=SEED).fit(matrix)
-        rows.append({"k": k, **_internal_metrics(matrix, model.labels_),
+        rows.append({"k": k, **_internal_metrics(matrix, model.labels_, silhouette_sample_limit),
                      "Inertia": model.inertia_})
     return pd.DataFrame(rows).set_index("k")
 
@@ -230,7 +240,8 @@ def _linkage_matrix(model):
 # Main entry point
 # --------------------------------------------------------------------------- #
 def fit_clustering(data, k=3, eps=2.0, min_samples=10, collapse_redundant=False,
-                   include_k_sweep=False, include_stability=False):
+                   include_k_sweep=False, include_stability=False,
+                   include_tuned_dbscan=False, silhouette_sample_limit=None):
     """Fit K-Means, Ward and DBSCAN and profile the clusters.
 
     collapse_redundant=False reproduces the original notebook features.
@@ -247,10 +258,17 @@ def fit_clustering(data, k=3, eps=2.0, min_samples=10, collapse_redundant=False,
     ward_labels = align_labels(km_labels, ward_raw)
     db = DBSCAN(eps=eps, min_samples=min_samples, metric="euclidean", n_jobs=-1)
     db_labels = db.fit_predict(matrix)
+    tuned_labels = None
+    tuned_profile = None
+    if include_tuned_dbscan:
+        tuned_labels = DBSCAN(
+            eps=3.0, min_samples=min_samples, metric="euclidean", n_jobs=-1
+        ).fit_predict(matrix)
+        tuned_profile = _profile(data, tuned_labels, "DBSCAN_Tuned_Cluster")
 
     metrics = []
     for name, labels in [("K-Means", km_labels), ("Agglomerative Ward", ward_labels)]:
-        metrics.append({"Method": name, **_internal_metrics(matrix, labels)})
+        metrics.append({"Method": name, **_internal_metrics(matrix, labels, silhouette_sample_limit)})
     ari = adjusted_rand_score(km_labels, ward_labels)
     km_profile = _profile(data, km_labels, "Cluster")
     ward_profile = _profile(data, ward_labels, "Agg_Cluster")
@@ -259,7 +277,7 @@ def fit_clustering(data, k=3, eps=2.0, min_samples=10, collapse_redundant=False,
     # DBSCAN scores cover only the points it did not call noise, so they are
     # not directly comparable with K-Means/Ward (which label everyone).
     non_noise = db_labels != -1
-    db_metrics = (_internal_metrics(matrix[non_noise], db_labels[non_noise])
+    db_metrics = (_internal_metrics(matrix[non_noise], db_labels[non_noise], silhouette_sample_limit)
                   if non_noise.sum() > 1 else {})
     noise_count = int((db_labels == -1).sum())
     # 2-D map of the feature space (for plotting only; clustering used all features).
@@ -279,18 +297,142 @@ def fit_clustering(data, k=3, eps=2.0, min_samples=10, collapse_redundant=False,
         "kmeans_profile": km_profile,
         "ward_profile": ward_profile,
         "dbscan_profile": db_profile,
+        "dbscan_tuned_labels": tuned_labels,
+        "dbscan_tuned_profile": tuned_profile,
+        "dbscan_tuned_cluster_count": (len(set(tuned_labels) - {-1})
+                                       if tuned_labels is not None else None),
+        "dbscan_tuned_noise_count": (int((tuned_labels == -1).sum())
+                                     if tuned_labels is not None else None),
         "ward_linkage": _linkage_matrix(ward),
         "dbscan_noise_count": noise_count,
         "dbscan_noise_percent": noise_count / len(db_labels) * 100,
         "dbscan_coverage_percent": 100 - noise_count / len(db_labels) * 100,
         "dbscan_cluster_count": len(set(db_labels) - {-1}),
         "dbscan_metrics": db_metrics,
-        "k_selection": k_selection(matrix) if include_k_sweep else None,
+        "k_selection": k_selection(matrix, silhouette_sample_limit=silhouette_sample_limit) if include_k_sweep else None,
         "stability": stability(matrix, k) if include_stability else None,
         "collapse_redundant": collapse_redundant,
         "pca_2d": pca_2d,
         "pca_variance": pca_variance,
     }
+
+
+def _sampled_non_noise_silhouette(matrix, labels, sample_size=3000, seed=SEED):
+    """Silhouette on up to sample_size non-noise rows, sampled reproducibly."""
+    labels = np.asarray(labels)
+    valid = np.flatnonzero(labels != -1)
+    classes = np.unique(labels[valid])
+    if len(classes) < 2 or len(valid) <= len(classes):
+        return np.nan
+    rng = np.random.RandomState(seed)
+    if len(classes) > sample_size:
+        valid = rng.choice(valid, sample_size, replace=False)
+    elif len(valid) > sample_size:
+        # Keep at least one row from every cluster, then fill the remaining sample.
+        selected = [rng.choice(valid[labels[valid] == label]) for label in classes]
+        remaining = np.setdiff1d(valid, selected, assume_unique=False)
+        take = min(sample_size - len(selected), len(remaining))
+        if take > 0:
+            selected.extend(rng.choice(remaining, take, replace=False))
+        valid = np.asarray(selected, dtype=int)
+    sampled_labels = labels[valid]
+    if len(np.unique(sampled_labels)) < 2 or len(valid) <= len(np.unique(sampled_labels)):
+        return np.nan
+    return float(silhouette_score(matrix[valid], sampled_labels))
+
+
+def dbscan_tuning(data, min_samples_list=(5, 10, 20, 50),
+                  eps_grid=np.arange(1.0, 5.01, 0.5)):
+    """Compare DBSCAN settings; churn is never used to fit the clusters.
+
+    Silhouette is computed only among non-noise customers, on at most 3,000
+    reproducibly sampled rows (seed 42). The returned score is therefore a
+    diagnostic for each density setting, not directly comparable to all-row
+    scores from methods that assign every customer.
+    """
+    matrix = prepare_matrix(data)
+    rows = []
+    for min_samples in min_samples_list:
+        for eps in eps_grid:
+            labels = DBSCAN(eps=float(eps), min_samples=int(min_samples),
+                            metric="euclidean", n_jobs=-1).fit_predict(matrix)
+            noise = labels == -1
+            rows.append({
+                "eps": float(eps),
+                "min_samples": int(min_samples),
+                "Clusters": int(len(set(labels) - {-1})),
+                "Noise (%)": float(noise.mean() * 100),
+                "Silhouette (non-noise sample)": _sampled_non_noise_silhouette(matrix, labels),
+            })
+    return pd.DataFrame(rows)
+
+
+def k_distance_curves(matrix, ks=(5, 10, 20, 50)):
+    """Return sorted k-th-neighbour distances and a simple geometric knee.
+
+    The knee is the point with greatest perpendicular distance from the line
+    joining the first and last points of the normalized sorted curve. Returns
+    ``(curves, knees)``; each distance column is named ``distance_k``.
+    """
+    matrix = np.asarray(matrix)
+    ks = tuple(int(k) for k in ks)
+    if not ks:
+        raise ValueError("ks must contain at least one neighbour count")
+    if min(ks) < 1 or max(ks) >= len(matrix):
+        raise ValueError(f"Each k must be in [1, n_samples-1]; got {ks}")
+    neighbors = NearestNeighbors(n_neighbors=max(ks) + 1, metric="euclidean", n_jobs=-1)
+    neighbors.fit(matrix)
+    all_distances = neighbors.kneighbors(matrix, return_distance=True)[0]
+    curves = pd.DataFrame({"Rank": np.arange(1, len(matrix) + 1)})
+    knee_rows = []
+    for k in ks:
+        distances = all_distances[:, k]
+        sorted_distances = np.sort(distances)
+        column = f"distance_{k}"
+        curves[column] = sorted_distances
+        x = np.linspace(0.0, 1.0, len(sorted_distances))
+        low, high = sorted_distances[0], sorted_distances[-1]
+        y = ((sorted_distances - low) / (high - low)
+             if high > low else np.zeros_like(sorted_distances))
+        # Distance below the endpoint chord gives the usual elbow/knee for an
+        # increasing convex k-distance curve.
+        line = x * y[-1]
+        knee_index = int(np.argmax(line - y))
+        knee_rows.append({
+            "k": int(k), "knee_rank": knee_index + 1,
+            "knee_distance": float(sorted_distances[knee_index]),
+        })
+    return curves, pd.DataFrame(knee_rows).set_index("k")
+
+
+def k_comparison_internet(data, ks=range(2, 6), silhouette_sample_limit=None):
+    """Compare K-Means k choices for internet customers only.
+
+    Churn is excluded from the feature matrix and used only after clustering to
+    describe the highest- and lowest-churn groups and calculate NMI.
+    """
+    internet = data.loc[data["Internet Service"].ne("No")].copy()
+    matrix = prepare_matrix(internet)
+    y = internet[TARGET].astype(int).to_numpy()
+    rows = []
+    for k in ks:
+        labels = KMeans(n_clusters=int(k), n_init=10, random_state=SEED).fit_predict(matrix)
+        grouped = pd.DataFrame({"label": labels, "churn": y}).groupby("label").churn.agg(
+            Customers="size", Churners="sum", Churn_Rate="mean")
+        top = grouped["Churn_Rate"].idxmax()
+        lowest = grouped["Churn_Rate"].idxmin()
+        metrics = _internal_metrics(matrix, labels, silhouette_sample_limit)
+        rows.append({
+            "k": int(k), "Silhouette": metrics["Silhouette"],
+            "Davies-Bouldin": metrics["Davies-Bouldin"],
+            "NMI with churn": normalized_mutual_info_score(labels, y),
+            "Top-segment churn (%)": float(grouped.loc[top, "Churn_Rate"] * 100),
+            "Lowest churn (%)": float(grouped.loc[lowest, "Churn_Rate"] * 100),
+            "Top-segment share of churners (%)": float(
+                grouped.loc[top, "Churners"] / max(y.sum(), 1) * 100),
+            "Smallest segment size": int(grouped["Customers"].min()),
+        })
+    return pd.DataFrame(rows).set_index("k")
 
 
 def dendrogram_data(linkage_matrix, leaf_count=30):
@@ -318,6 +460,7 @@ RULE_TEXT = {
 def fit_two_stage(
     data, k=3, collapse_redundant=False,
     include_k_sweep=False, include_stability=False,
+    silhouette_sample_limit=None,
 ):
     """Set aside no-internet customers, then cluster internet customers.
 
@@ -334,8 +477,9 @@ def fit_two_stage(
         "labels": labels,
         "profile": _profile(data, labels, "Segment_ID"),
         "internet_customers": int(has_internet.sum()),
-        "internet_scores": _internal_metrics(matrix, model.labels_),
-        "k_selection": k_selection(matrix, range(2, 7)) if include_k_sweep else None,
+        "internet_scores": _internal_metrics(matrix, model.labels_, silhouette_sample_limit),
+        "k_selection": (k_selection(matrix, range(2, 7), silhouette_sample_limit)
+                         if include_k_sweep else None),
         "stability": stability(matrix, k) if include_stability else None,
     }
 
